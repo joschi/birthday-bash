@@ -8,7 +8,11 @@ export function createStageRenderer(
   root: HTMLElement,
   canvas: HTMLCanvasElement,
 ): StageRendererHandle {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: true,
+    alpha: false,
+  });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setClearColor(0x181c30, 1);
 

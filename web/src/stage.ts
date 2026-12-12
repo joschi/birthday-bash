@@ -1,6 +1,17 @@
 import { connectRoomSocket } from './roomSocket';
 import { createStageRenderer } from './stageRenderer';
 
+function requireElement<T extends Element>(
+  root: ParentNode,
+  selector: string,
+): T {
+  const el = root.querySelector<T>(selector);
+  if (!el) {
+    throw new Error(`Missing required element: ${selector}`);
+  }
+  return el;
+}
+
 export function mountStage(root: HTMLElement): () => void {
   root.innerHTML = `
     <div class="stage-root">
@@ -22,12 +33,27 @@ export function mountStage(root: HTMLElement): () => void {
     </div>
   `;
 
-  const canvas = root.querySelector<HTMLCanvasElement>('[data-testid="stage-canvas"]')!;
-  const wsStatusEl = root.querySelector<HTMLElement>('[data-testid="ws-status"]')!;
-  const stageCountEl = root.querySelector<HTMLElement>('[data-testid="stage-count"]')!;
-  const qrBoxEl = root.querySelector<HTMLElement>('[data-testid="stage-qr"]')!;
-  const qrUrlEl = root.querySelector<HTMLElement>('[data-testid="stage-qr-url"]')!;
-  const unlockOverlay = root.querySelector<HTMLElement>('[data-testid="audio-unlock-overlay"]')!;
+  const canvas = requireElement<HTMLCanvasElement>(
+    root,
+    '[data-testid="stage-canvas"]',
+  );
+  const wsStatusEl = requireElement<HTMLElement>(
+    root,
+    '[data-testid="ws-status"]',
+  );
+  const stageCountEl = requireElement<HTMLElement>(
+    root,
+    '[data-testid="stage-count"]',
+  );
+  const qrBoxEl = requireElement<HTMLElement>(root, '[data-testid="stage-qr"]');
+  const qrUrlEl = requireElement<HTMLElement>(
+    root,
+    '[data-testid="stage-qr-url"]',
+  );
+  const unlockOverlay = requireElement<HTMLElement>(
+    root,
+    '[data-testid="audio-unlock-overlay"]',
+  );
 
   const stageRenderer = createStageRenderer(root, canvas);
 

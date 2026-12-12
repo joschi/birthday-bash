@@ -39,10 +39,14 @@ test('stage renders WebGL2 canvas, QR code, audio unlock, and live WebSocket sta
   expect(hasWebGl2).toBe(true);
 
   await page.goto('/join');
-  await expect(page.getByRole('heading', { name: 'Join Birthday Bash' })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Join Birthday Bash' }),
+  ).toBeVisible();
 
   await page.goto('/host');
-  await expect(page.getByRole('heading', { name: 'Host Console' })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Host Console' }),
+  ).toBeVisible();
 
   expect(errors).toEqual([]);
 });
