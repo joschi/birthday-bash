@@ -89,10 +89,7 @@ struct AppState {
 }
 
 /// Builds the top-level Axum router for HTTP and WebSocket routes.
-pub async fn build_app(
-    config: AppConfig,
-    pose_detector: Arc<dyn PoseDetector>,
-) -> Result<Router> {
+pub async fn build_app(config: AppConfig, pose_detector: Arc<dyn PoseDetector>) -> Result<Router> {
     std::fs::create_dir_all(&config.data_dir)?;
     let conn = init_db(&config.data_dir.join("birthday.db"))?;
     let (tx, _) = broadcast::channel(64);
@@ -180,8 +177,8 @@ async fn get_room_state(State(state): State<AppState>) -> Result<Json<RoomState>
         .db
         .lock()
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let room = read_room_state(&conn, &state.config)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let room =
+        read_room_state(&conn, &state.config).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(room))
 }
 
@@ -207,10 +204,10 @@ async fn handle_ws(mut socket: WebSocket, state: AppState) {
         serde_json::to_string(&ServerEvent::RoomState { room })
     };
 
-    if let Ok(json) = initial {
-        if socket.send(Message::Text(json.into())).await.is_err() {
-            return;
-        }
+    if let Ok(json) = initial
+        && socket.send(Message::Text(json.into())).await.is_err()
+    {
+        return;
     }
 
     let mut rx = state.tx.subscribe();
@@ -250,7 +247,11 @@ async fn serve_asset_file(AxumPath(file): AxumPath<String>) -> Response {
     match WebAssets::get(&key) {
         Some(content) => {
             let mime = mime_guess::from_path(&key).first_or_octet_stream();
-            ([(header::CONTENT_TYPE, mime.as_ref())], content.data.into_owned()).into_response()
+            (
+                [(header::CONTENT_TYPE, mime.as_ref())],
+                content.data.into_owned(),
+            )
+                .into_response()
         }
         None => StatusCode::NOT_FOUND.into_response(),
     }

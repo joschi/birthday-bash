@@ -11,15 +11,9 @@ use tempfile::TempDir;
 use tokio_tungstenite::tungstenite::Message;
 use tower::ServiceExt;
 
-use birthday_bash::{
-    AppConfig, StubPoseDetector, build_app, detect_join_url, resolve_startup_pin,
-};
+use birthday_bash::{AppConfig, StubPoseDetector, build_app, detect_join_url, resolve_startup_pin};
 
-async fn build_test_app(
-    data_dir: &Path,
-    join_url: &str,
-    host_pin: Option<&str>,
-) -> Router {
+async fn build_test_app(data_dir: &Path, join_url: &str, host_pin: Option<&str>) -> Router {
     let config = AppConfig {
         data_dir: data_dir.to_path_buf(),
         join_url: join_url.to_string(),
@@ -45,7 +39,10 @@ async fn routes_serve_embedded_spa_html() {
         assert_eq!(response.status(), StatusCode::OK, "path {path}");
         let body = response.into_body().collect().await.unwrap().to_bytes();
         let html = String::from_utf8_lossy(&body);
-        assert!(html.contains("<div id=\"app\">"), "missing app root on {path}");
+        assert!(
+            html.contains("<div id=\"app\">"),
+            "missing app root on {path}"
+        );
     }
 }
 
@@ -54,7 +51,12 @@ async fn room_state_initializes_and_survives_restart() {
     let dir = TempDir::new().expect("temp dir");
     let app1 = build_test_app(dir.path(), "http://192.168.1.42:8080/join", Some("4321")).await;
     let res1 = app1
-        .oneshot(Request::builder().uri("/api/room").body(Body::empty()).unwrap())
+        .oneshot(
+            Request::builder()
+                .uri("/api/room")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(res1.status(), StatusCode::OK);
@@ -69,7 +71,12 @@ async fn room_state_initializes_and_survives_restart() {
 
     let app2 = build_test_app(dir.path(), "http://192.168.1.42:8080/join", Some("4321")).await;
     let res2 = app2
-        .oneshot(Request::builder().uri("/api/room").body(Body::empty()).unwrap())
+        .oneshot(
+            Request::builder()
+                .uri("/api/room")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(res2.status(), StatusCode::OK);
@@ -84,7 +91,12 @@ async fn qr_svg_endpoint_returns_valid_svg() {
     let app = build_test_app(dir.path(), "http://192.168.1.42:8080/join", None).await;
 
     let res = app
-        .oneshot(Request::builder().uri("/api/qr.svg").body(Body::empty()).unwrap())
+        .oneshot(
+            Request::builder()
+                .uri("/api/qr.svg")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
 
@@ -112,7 +124,10 @@ fn startup_helpers_produce_valid_pin_and_ipv4_join_url() {
         .strip_prefix("http://")
         .and_then(|s| s.strip_suffix(":8080/join"))
         .expect("http://<ipv4>:8080/join format");
-    assert!(host.parse::<Ipv4Addr>().is_ok(), "expected IPv4 host, got {host}");
+    assert!(
+        host.parse::<Ipv4Addr>().is_ok(),
+        "expected IPv4 host, got {host}"
+    );
 }
 
 #[tokio::test]

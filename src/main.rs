@@ -44,12 +44,21 @@ async fn main() -> Result<()> {
     let addr = SocketAddr::from(([0, 0, 0, 0], cli.port));
     let listener = tokio::net::TcpListener::bind(addr).await?;
 
-    println!("Birthday Bash server listening on http://0.0.0.0:{}", cli.port);
+    println!(
+        "Birthday Bash server listening on http://0.0.0.0:{}",
+        cli.port
+    );
     println!("Players (/join): {join_url}");
     println!("Stage   (/stage): http://127.0.0.1:{}/stage", cli.port);
     match &host_pin {
-        Some(pin) => println!("Host    (/host): http://127.0.0.1:{}/host (PIN: {pin})", cli.port),
-        None => println!("Host    (/host): http://127.0.0.1:{}/host (PIN disabled)", cli.port),
+        Some(pin) => println!(
+            "Host    (/host): http://127.0.0.1:{}/host (PIN: {pin})",
+            cli.port
+        ),
+        None => println!(
+            "Host    (/host): http://127.0.0.1:{}/host (PIN disabled)",
+            cli.port
+        ),
     }
 
     axum::serve(listener, app).await?;
