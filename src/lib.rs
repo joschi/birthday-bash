@@ -1,0 +1,226 @@
+//! Core server library for Birthday Bash.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use anyhow::Result;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path as AxumPath, State};
+use axum::http::{StatusCode, header};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use qrcode::QrCode;
+use qrcode::render::svg;
+use rand::Rng;
+use rusqlite::Connection;
+use rust_embed::Embed;
+use serde::Serialize;
+use tokio::sync::broadcast;
+
+/// Embedded production bundle built from `web/`.
+#[derive(Embed)]
+#[folder = "web/dist"]
+struct WebAssets;
+
+/// Runtime configuration for constructing the Birthday Bash router.
+#[derive(Debug, Clone)]
+pub struct AppConfig {
+    /// Directory where SQLite database and Character assets persist.
+    pub data_dir: PathBuf,
+    /// LAN URL players open via QR code on `/stage`.
+    pub join_url: String,
+    /// Optional 4-digit PIN guarding `/host`.
+    pub host_pin: Option<String>,
+}
+
+/// Detection boundary injected at server startup (ONNX in production, stub in tests).
+pub trait PoseDetector: Send + Sync {}
+
+/// Deterministic test implementation of [`PoseDetector`].
+#[derive(Debug, Default)]
+pub struct StubPoseDetector;
+
+impl PoseDetector for StubPoseDetector {}
+
+/// Persisted snapshot of the single active party room.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct RoomState {
+    pub show_mode: String,
+    pub show_qr: bool,
+    pub show_nameplates: bool,
+    pub join_url: String,
+    pub pin_required: bool,
+    pub active_stage_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ServerEvent {
+    RoomState { room: RoomState },
+}
+
+#[derive(Clone)]
+struct AppState {
+    config: AppConfig,
+    db: Arc<Mutex<Connection>>,
+    tx: broadcast::Sender<String>,
+    _pose_detector: Arc<dyn PoseDetector>,
+}
+
+/// Builds the top-level Axum router for HTTP and WebSocket routes.
+pub async fn build_app(
+    config: AppConfig,
+    pose_detector: Arc<dyn PoseDetector>,
+) -> Result<Router> {
+    std::fs::create_dir_all(&config.data_dir)?;
+    let conn = init_db(&config.data_dir.join("birthday.db"))?;
+    let (tx, _) = broadcast::channel(64);
+    let state = AppState {
+        config,
+        db: Arc::new(Mutex::new(conn)),
+        tx,
+        _pose_detector: pose_detector,
+    };
+
+    Ok(Router::new()
+        .route("/", get(serve_spa_index))
+        .route("/join", get(serve_spa_index))
+        .route("/stage", get(serve_spa_index))
+        .route("/host", get(serve_spa_index))
+        .route("/api/room", get(get_room_state))
+        .route("/api/qr.svg", get(get_qr_svg))
+        .route("/ws", get(ws_upgrade))
+        .route("/assets/{*file}", get(serve_asset_file))
+        .with_state(state))
+}
+
+/// Detects the LAN IPv4 address (falling back to 127.0.0.1) and formats the `/join` URL.
+pub fn detect_join_url(port: u16) -> String {
+    let ip = local_ip_address::local_ip()
+        .map(|addr| addr.to_string())
+        .unwrap_or_else(|_| "127.0.0.1".to_string());
+    format!("http://{ip}:{port}/join")
+}
+
+/// Generates a random 4-digit **Host** PIN unless `no_pin` is true.
+pub fn resolve_startup_pin(no_pin: bool) -> Option<String> {
+    if no_pin {
+        return None;
+    }
+    let code: u16 = rand::rng().random_range(0..10_000);
+    Some(format!("{code:04}"))
+}
+
+fn init_db(db_path: &Path) -> Result<Connection> {
+    let conn = Connection::open(db_path)?;
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS room_state (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            show_mode TEXT NOT NULL DEFAULT 'dance_party',
+            show_qr INTEGER NOT NULL DEFAULT 1,
+            show_nameplates INTEGER NOT NULL DEFAULT 1
+        );
+        INSERT OR IGNORE INTO room_state (id, show_mode, show_qr, show_nameplates)
+        VALUES (1, 'dance_party', 1, 1);",
+    )?;
+    Ok(conn)
+}
+
+fn read_room_state(conn: &Connection, config: &AppConfig) -> Result<RoomState> {
+    let (show_mode, show_qr, show_nameplates): (String, i64, i64) = conn.query_row(
+        "SELECT show_mode, show_qr, show_nameplates FROM room_state WHERE id = 1",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+
+    Ok(RoomState {
+        show_mode,
+        show_qr: show_qr != 0,
+        show_nameplates: show_nameplates != 0,
+        join_url: config.join_url.clone(),
+        pin_required: config.host_pin.is_some(),
+        active_stage_count: 0,
+    })
+}
+
+async fn get_room_state(State(state): State<AppState>) -> Result<Json<RoomState>, StatusCode> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let room = read_room_state(&conn, &state.config)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(room))
+}
+
+async fn get_qr_svg(State(state): State<AppState>) -> Result<Response, StatusCode> {
+    let code = QrCode::new(state.config.join_url.as_bytes())
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let svg_xml = code.render::<svg::Color>().min_dimensions(200, 200).build();
+    Ok(([(header::CONTENT_TYPE, "image/svg+xml")], svg_xml).into_response())
+}
+
+async fn ws_upgrade(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
+    ws.on_upgrade(move |socket| handle_ws(socket, state))
+}
+
+async fn handle_ws(mut socket: WebSocket, state: AppState) {
+    let initial = {
+        let Ok(conn) = state.db.lock() else {
+            return;
+        };
+        let Ok(room) = read_room_state(&conn, &state.config) else {
+            return;
+        };
+        serde_json::to_string(&ServerEvent::RoomState { room })
+    };
+
+    if let Ok(json) = initial {
+        if socket.send(Message::Text(json.into())).await.is_err() {
+            return;
+        }
+    }
+
+    let mut rx = state.tx.subscribe();
+    loop {
+        tokio::select! {
+            msg = socket.recv() => {
+                match msg {
+                    Some(Ok(Message::Close(_))) | None => break,
+                    Some(Ok(_)) => {}
+                    Some(Err(_)) => break,
+                }
+            }
+            broadcast = rx.recv() => {
+                match broadcast {
+                    Ok(json) => {
+                        if socket.send(Message::Text(json.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        }
+    }
+}
+
+async fn serve_spa_index() -> Response {
+    match WebAssets::get("index.html") {
+        Some(content) => Html(content.data.into_owned()).into_response(),
+        None => (StatusCode::NOT_FOUND, "missing index.html").into_response(),
+    }
+}
+
+async fn serve_asset_file(AxumPath(file): AxumPath<String>) -> Response {
+    let key = format!("assets/{file}");
+    match WebAssets::get(&key) {
+        Some(content) => {
+            let mime = mime_guess::from_path(&key).first_or_octet_stream();
+            ([(header::CONTENT_TYPE, mime.as_ref())], content.data.into_owned()).into_response()
+        }
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}

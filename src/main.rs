@@ -1,0 +1,57 @@
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::Result;
+use clap::Parser;
+use tracing_subscriber::EnvFilter;
+
+use birthday_bash::{AppConfig, StubPoseDetector, build_app, detect_join_url, resolve_startup_pin};
+
+#[derive(Debug, Parser)]
+#[command(name = "birthday-bash", about = "Local animated drawings party server")]
+struct Cli {
+    /// TCP port to bind on 0.0.0.0.
+    #[arg(long, default_value_t = 8080)]
+    port: u16,
+
+    /// Directory for persisted SQLite database and Character assets.
+    #[arg(long, default_value = "data")]
+    data_dir: PathBuf,
+
+    /// Disable the 4-digit PIN gate on /host.
+    #[arg(long)]
+    no_pin: bool,
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::from_default_env())
+        .init();
+
+    let cli = Cli::parse();
+    let join_url = detect_join_url(cli.port);
+    let host_pin = resolve_startup_pin(cli.no_pin);
+
+    let config = AppConfig {
+        data_dir: cli.data_dir,
+        join_url: join_url.clone(),
+        host_pin: host_pin.clone(),
+    };
+
+    let app = build_app(config, Arc::new(StubPoseDetector)).await?;
+    let addr = SocketAddr::from(([0, 0, 0, 0], cli.port));
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+
+    println!("Birthday Bash server listening on http://0.0.0.0:{}", cli.port);
+    println!("Players (/join): {join_url}");
+    println!("Stage   (/stage): http://127.0.0.1:{}/stage", cli.port);
+    match &host_pin {
+        Some(pin) => println!("Host    (/host): http://127.0.0.1:{}/host (PIN: {pin})", cli.port),
+        None => println!("Host    (/host): http://127.0.0.1:{}/host (PIN disabled)", cli.port),
+    }
+
+    axum::serve(listener, app).await?;
+    Ok(())
+}

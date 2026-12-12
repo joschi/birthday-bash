@@ -1,0 +1,120 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  background: #141625;
+  color: #f6f7fb;
+}
+
+.stage-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.stage-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.stage-qr {
+  position: absolute;
+  right: 20px;
+  bottom: 20px;
+  background: rgba(255, 255, 255, 0.95);
+  color: #141625;
+  padding: 12px;
+  border-radius: 14px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: 220px;
+  text-align: center;
+}
+
+.stage-qr img {
+  width: 140px;
+  height: 140px;
+  display: block;
+}
+
+.stage-qr-url {
+  font-size: 12px;
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.stage-hud {
+  position: absolute;
+  left: 20px;
+  top: 16px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  background: rgba(20, 22, 37, 0.72);
+  backdrop-filter: blur(8px);
+  padding: 8px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+}
+
+.stage-unlock-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(14, 16, 28, 0.86);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  cursor: pointer;
+  z-index: 20;
+  text-align: center;
+  padding: 24px;
+}
+
+.stage-unlock-overlay[hidden] {
+  display: none;
+}
+
+.stage-unlock-btn {
+  background: #ff6b6b;
+  color: #fff;
+  border: 0;
+  border-radius: 999px;
+  padding: 14px 28px;
+  font-size: 18px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.panel-shell {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 28px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.card {
+  background: #1d2036;
+  border: 1px solid #2e3354;
+  border-radius: 14px;
+  padding: 18px;
+}
