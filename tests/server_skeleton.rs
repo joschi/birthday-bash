@@ -1,5 +1,8 @@
+use std::net::Ipv4Addr;
+use std::path::Path;
 use std::sync::Arc;
 
+use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use futures_util::StreamExt;
@@ -12,17 +15,25 @@ use birthday_bash::{
     AppConfig, StubPoseDetector, build_app, detect_join_url, resolve_startup_pin,
 };
 
+async fn build_test_app(
+    data_dir: &Path,
+    join_url: &str,
+    host_pin: Option<&str>,
+) -> Router {
+    let config = AppConfig {
+        data_dir: data_dir.to_path_buf(),
+        join_url: join_url.to_string(),
+        host_pin: host_pin.map(str::to_string),
+    };
+    build_app(config, Arc::new(StubPoseDetector))
+        .await
+        .expect("app builds")
+}
+
 #[tokio::test]
 async fn routes_serve_embedded_spa_html() {
     let dir = TempDir::new().expect("temp dir");
-    let config = AppConfig {
-        data_dir: dir.path().to_path_buf(),
-        join_url: "http://127.0.0.1:8080/join".to_string(),
-        host_pin: Some("1234".to_string()),
-    };
-    let app = build_app(config, Arc::new(StubPoseDetector::default()))
-        .await
-        .expect("app builds");
+    let app = build_test_app(dir.path(), "http://127.0.0.1:8080/join", Some("1234")).await;
 
     for path in ["/", "/join", "/stage", "/host"] {
         let response = app
@@ -41,15 +52,7 @@ async fn routes_serve_embedded_spa_html() {
 #[tokio::test]
 async fn room_state_initializes_and_survives_restart() {
     let dir = TempDir::new().expect("temp dir");
-    let config = AppConfig {
-        data_dir: dir.path().to_path_buf(),
-        join_url: "http://192.168.1.42:8080/join".to_string(),
-        host_pin: Some("4321".to_string()),
-    };
-
-    let app1 = build_app(config.clone(), Arc::new(StubPoseDetector::default()))
-        .await
-        .expect("app1 builds");
+    let app1 = build_test_app(dir.path(), "http://192.168.1.42:8080/join", Some("4321")).await;
     let res1 = app1
         .oneshot(Request::builder().uri("/api/room").body(Body::empty()).unwrap())
         .await
@@ -64,9 +67,7 @@ async fn room_state_initializes_and_survives_restart() {
     assert_eq!(json1["pin_required"], true);
     assert_eq!(json1["active_stage_count"], 0);
 
-    let app2 = build_app(config, Arc::new(StubPoseDetector::default()))
-        .await
-        .expect("app2 restarts on same data_dir");
+    let app2 = build_test_app(dir.path(), "http://192.168.1.42:8080/join", Some("4321")).await;
     let res2 = app2
         .oneshot(Request::builder().uri("/api/room").body(Body::empty()).unwrap())
         .await
@@ -80,14 +81,7 @@ async fn room_state_initializes_and_survives_restart() {
 #[tokio::test]
 async fn qr_svg_endpoint_returns_valid_svg() {
     let dir = TempDir::new().expect("temp dir");
-    let config = AppConfig {
-        data_dir: dir.path().to_path_buf(),
-        join_url: "http://192.168.1.42:8080/join".to_string(),
-        host_pin: None,
-    };
-    let app = build_app(config, Arc::new(StubPoseDetector::default()))
-        .await
-        .unwrap();
+    let app = build_test_app(dir.path(), "http://192.168.1.42:8080/join", None).await;
 
     let res = app
         .oneshot(Request::builder().uri("/api/qr.svg").body(Body::empty()).unwrap())
@@ -106,7 +100,7 @@ async fn qr_svg_endpoint_returns_valid_svg() {
 }
 
 #[test]
-fn startup_helpers_produce_valid_pin_and_join_url() {
+fn startup_helpers_produce_valid_pin_and_ipv4_join_url() {
     let pin = resolve_startup_pin(false).expect("pin enabled");
     assert_eq!(pin.len(), 4);
     assert!(pin.chars().all(|c| c.is_ascii_digit()));
@@ -114,21 +108,17 @@ fn startup_helpers_produce_valid_pin_and_join_url() {
     assert_eq!(resolve_startup_pin(true), None);
 
     let url = detect_join_url(8080);
-    assert!(url.starts_with("http://"));
-    assert!(url.ends_with(":8080/join"));
+    let host = url
+        .strip_prefix("http://")
+        .and_then(|s| s.strip_suffix(":8080/join"))
+        .expect("http://<ipv4>:8080/join format");
+    assert!(host.parse::<Ipv4Addr>().is_ok(), "expected IPv4 host, got {host}");
 }
 
 #[tokio::test]
 async fn websocket_sends_initial_room_state_on_connect() {
     let dir = TempDir::new().expect("temp dir");
-    let config = AppConfig {
-        data_dir: dir.path().to_path_buf(),
-        join_url: "http://192.168.1.42:8080/join".to_string(),
-        host_pin: Some("1111".to_string()),
-    };
-    let app = build_app(config, Arc::new(StubPoseDetector::default()))
-        .await
-        .unwrap();
+    let app = build_test_app(dir.path(), "http://192.168.1.42:8080/join", Some("1111")).await;
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -156,6 +146,3 @@ async fn websocket_sends_initial_room_state_on_connect() {
 
     server.abort();
 }
-
-
-

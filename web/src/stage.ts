@@ -1,10 +1,5 @@
-import * as THREE from 'three';
-import type { RoomState, ServerEvent } from './types';
-
-function wsUrl(): string {
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${window.location.host}/ws`;
-}
+import { connectRoomSocket } from './roomSocket';
+import { createStageRenderer } from './stageRenderer';
 
 export function mountStage(root: HTMLElement): () => void {
   root.innerHTML = `
@@ -34,50 +29,7 @@ export function mountStage(root: HTMLElement): () => void {
   const qrUrlEl = root.querySelector<HTMLElement>('[data-testid="stage-qr-url"]')!;
   const unlockOverlay = root.querySelector<HTMLElement>('[data-testid="audio-unlock-overlay"]')!;
 
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setClearColor(0x181c30, 1);
-
-  const scene = new THREE.Scene();
-  const aspect = Math.max(root.clientWidth, 1) / Math.max(root.clientHeight, 1);
-  const frustumHeight = 10;
-  const camera = new THREE.OrthographicCamera(
-    (-frustumHeight * aspect) / 2,
-    (frustumHeight * aspect) / 2,
-    frustumHeight / 2,
-    -frustumHeight / 2,
-    0.1,
-    100,
-  );
-  camera.position.set(0, 0, 10);
-
-  // Subtle stage floor band so WebGL2 output is immediately visible.
-  const floorGeo = new THREE.PlaneGeometry(40, 3.2);
-  const floorMat = new THREE.MeshBasicMaterial({ color: 0x252b48 });
-  const floor = new THREE.Mesh(floorGeo, floorMat);
-  floor.position.set(0, -3.4, -1);
-  scene.add(floor);
-
-  const resize = () => {
-    const w = Math.max(root.clientWidth, 1);
-    const h = Math.max(root.clientHeight, 1);
-    const nextAspect = w / h;
-    camera.left = (-frustumHeight * nextAspect) / 2;
-    camera.right = (frustumHeight * nextAspect) / 2;
-    camera.top = frustumHeight / 2;
-    camera.bottom = -frustumHeight / 2;
-    camera.updateProjectionMatrix();
-    renderer.setSize(w, h, false);
-  };
-  resize();
-  window.addEventListener('resize', resize);
-
-  let rafId = 0;
-  const animate = () => {
-    rafId = window.requestAnimationFrame(animate);
-    renderer.render(scene, camera);
-  };
-  animate();
+  const stageRenderer = createStageRenderer(root, canvas);
 
   let audioCtx: AudioContext | null = null;
   const unlockAudio = () => {
@@ -97,51 +49,20 @@ export function mountStage(root: HTMLElement): () => void {
     }
   });
 
-  const applyRoomState = (room: RoomState) => {
-    stageCountEl.textContent = `${room.active_stage_count}/10 on Stage`;
-    qrUrlEl.textContent = room.join_url;
-    qrBoxEl.hidden = !room.show_qr;
-  };
-
-  let socket: WebSocket | null = null;
-  let reconnectTimer: number | null = null;
-  let disposed = false;
-
-  const connect = () => {
-    if (disposed) return;
-    socket = new WebSocket(wsUrl());
-    socket.addEventListener('open', () => {
-      wsStatusEl.textContent = 'Live';
-    });
-    socket.addEventListener('message', (event) => {
-      try {
-        const msg = JSON.parse(String(event.data)) as ServerEvent;
-        if (msg.type === 'room_state') {
-          applyRoomState(msg.room);
-        }
-      } catch {
-        // Ignore malformed server frames.
-      }
-    });
-    socket.addEventListener('close', () => {
-      if (disposed) return;
-      wsStatusEl.textContent = 'Reconnecting…';
-      reconnectTimer = window.setTimeout(connect, 1500);
-    });
-  };
-  connect();
+  const disconnectSocket = connectRoomSocket(
+    (status) => {
+      wsStatusEl.textContent = status;
+    },
+    (room) => {
+      stageCountEl.textContent = `${room.active_stage_count}/10 on Stage`;
+      qrUrlEl.textContent = room.join_url;
+      qrBoxEl.hidden = !room.show_qr;
+    },
+  );
 
   return () => {
-    disposed = true;
-    window.cancelAnimationFrame(rafId);
-    window.removeEventListener('resize', resize);
-    if (reconnectTimer !== null) {
-      window.clearTimeout(reconnectTimer);
-    }
-    socket?.close();
-    floorGeo.dispose();
-    floorMat.dispose();
-    renderer.dispose();
+    disconnectSocket();
+    stageRenderer.dispose();
     void audioCtx?.close();
   };
 }

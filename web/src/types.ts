@@ -1,5 +1,7 @@
+export type ShowMode = 'dance_party' | 'birthday_bash' | 'rhyme_theater';
+
 export interface RoomState {
-  show_mode: string;
+  show_mode: ShowMode;
   show_qr: boolean;
   show_nameplates: boolean;
   join_url: string;

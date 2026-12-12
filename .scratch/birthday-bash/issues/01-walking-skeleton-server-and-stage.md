@@ -4,10 +4,10 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Server starts cleanly with embedded SQLite and zero external Python/Node runtime dependencies, printing LAN `/join` URL and 4-digit **Host** PIN on startup
-- [ ] `/join`, `/stage`, and `/host` routes load from embedded frontend assets over plain HTTP
-- [ ] `/stage` renders an `OrthographicCamera` `Three.js` WebGL2 viewport, shows a one-click audio-unlock overlay on load, and displays an SVG QR code for the detected LAN `/join` URL
-- [ ] WebSocket clients on `/stage` receive initial room state on connect and survive server restarts with persisted SQLite settings intact
-- [ ] Server exposes a `PoseDetector` seam with a deterministic `StubPoseDetector` for tests, passing HTTP/WebSocket integration tests and a Playwright smoke check with zero console or WebGL errors
+- [x] Server starts cleanly with embedded SQLite and zero external Python/Node runtime dependencies, printing LAN `/join` URL and 4-digit **Host** PIN on startup
+- [x] `/join`, `/stage`, and `/host` routes load from embedded frontend assets over plain HTTP
+- [x] `/stage` renders an `OrthographicCamera` `Three.js` WebGL2 viewport, shows a one-click audio-unlock overlay on load, and displays an SVG QR code for the detected LAN `/join` URL
+- [x] WebSocket clients on `/stage` receive initial room state on connect and survive server restarts with persisted SQLite settings intact
+- [x] Server exposes a `PoseDetector` seam with a deterministic `StubPoseDetector` for tests, passing HTTP/WebSocket integration tests and a Playwright smoke check with zero console or WebGL errors

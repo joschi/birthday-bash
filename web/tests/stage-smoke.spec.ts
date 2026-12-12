@@ -32,17 +32,17 @@ test('stage renders WebGL2 canvas, QR code, audio unlock, and live WebSocket sta
 
   const canvas = page.getByTestId('stage-canvas');
   await expect(canvas).toBeVisible();
-  const hasWebGl = await canvas.evaluate((el) => {
+  const hasWebGl2 = await canvas.evaluate((el) => {
     const c = el as HTMLCanvasElement;
-    return c.width > 0 && c.height > 0 && Boolean(c.getContext('webgl2') || c.getContext('webgl'));
+    return c.width > 0 && c.height > 0 && Boolean(c.getContext('webgl2'));
   });
-  expect(hasWebGl).toBe(true);
+  expect(hasWebGl2).toBe(true);
 
   await page.goto('/join');
   await expect(page.getByRole('heading', { name: 'Join Birthday Bash' })).toBeVisible();
 
   await page.goto('/host');
-  await expect(page.getByRole('heading', { name: 'Host Director Console' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Host Console' })).toBeVisible();
 
   expect(errors).toEqual([]);
 });

@@ -1,5 +1,6 @@
 //! Core server library for Birthday Bash.
 
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -15,7 +16,7 @@ use qrcode::render::svg;
 use rand::Rng;
 use rusqlite::Connection;
 use rust_embed::Embed;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
 /// Embedded production bundle built from `web/`.
@@ -43,10 +44,29 @@ pub struct StubPoseDetector;
 
 impl PoseDetector for StubPoseDetector {}
 
+/// Curated **Show Mode** presets for the **Stage**.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ShowMode {
+    DanceParty,
+    BirthdayBash,
+    RhymeTheater,
+}
+
+impl ShowMode {
+    fn from_db(value: &str) -> Self {
+        match value {
+            "birthday_bash" => Self::BirthdayBash,
+            "rhyme_theater" => Self::RhymeTheater,
+            _ => Self::DanceParty,
+        }
+    }
+}
+
 /// Persisted snapshot of the single active party room.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct RoomState {
-    pub show_mode: String,
+    pub show_mode: ShowMode,
     pub show_qr: bool,
     pub show_nameplates: bool,
     pub join_url: String,
@@ -95,12 +115,23 @@ pub async fn build_app(
         .with_state(state))
 }
 
-/// Detects the LAN IPv4 address (falling back to 127.0.0.1) and formats the `/join` URL.
+/// Detects a non-loopback LAN IPv4 address (falling back to 127.0.0.1) and formats the `/join` URL.
 pub fn detect_join_url(port: u16) -> String {
-    let ip = local_ip_address::local_ip()
+    let ipv4 = match local_ip_address::local_ip() {
+        Ok(IpAddr::V4(addr)) if !addr.is_loopback() => Some(addr),
+        _ => local_ip_address::list_afinet_netifas()
+            .ok()
+            .and_then(|ifaces| {
+                ifaces.into_iter().find_map(|(_, ip)| match ip {
+                    IpAddr::V4(addr) if !addr.is_loopback() => Some(addr),
+                    _ => None,
+                })
+            }),
+    };
+    let host = ipv4
         .map(|addr| addr.to_string())
-        .unwrap_or_else(|_| "127.0.0.1".to_string());
-    format!("http://{ip}:{port}/join")
+        .unwrap_or_else(|| "127.0.0.1".to_string());
+    format!("http://{host}:{port}/join")
 }
 
 /// Generates a random 4-digit **Host** PIN unless `no_pin` is true.
@@ -135,7 +166,7 @@ fn read_room_state(conn: &Connection, config: &AppConfig) -> Result<RoomState> {
     )?;
 
     Ok(RoomState {
-        show_mode,
+        show_mode: ShowMode::from_db(&show_mode),
         show_qr: show_qr != 0,
         show_nameplates: show_nameplates != 0,
         join_url: config.join_url.clone(),

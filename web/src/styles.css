@@ -47,6 +47,10 @@ body,
   text-align: center;
 }
 
+.stage-qr[hidden] {
+  display: none;
+}
+
 .stage-qr img {
   width: 140px;
   height: 140px;
