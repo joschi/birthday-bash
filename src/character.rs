@@ -9,7 +9,7 @@ use image::ImageFormat;
 use rusqlite::{Connection, params};
 use serde::Serialize;
 
-use crate::drawing::{self, Cutout};
+use crate::drawing::{self, ProcessedDrawing};
 use crate::{AppState, ServerEvent, read_room_state};
 
 const RETRY: &str =
@@ -126,7 +126,12 @@ fn save_error() -> UploadError {
     )
 }
 
-fn save(state: &AppState, name: String, bytes: &[u8], cutout: Cutout) -> Result<Character> {
+fn save(
+    state: &AppState,
+    name: String,
+    bytes: &[u8],
+    cutout: ProcessedDrawing,
+) -> Result<Character> {
     let id = format!("{:032x}", rand::random::<u128>());
     let directory = state.config.data_dir.join("characters").join(&id);
     fs::create_dir(&directory)?;
@@ -140,7 +145,7 @@ fn save(state: &AppState, name: String, bytes: &[u8], cutout: Cutout) -> Result<
     result
 }
 
-fn write_assets(directory: &Path, bytes: &[u8], cutout: &Cutout) -> Result<&'static str> {
+fn write_assets(directory: &Path, bytes: &[u8], cutout: &ProcessedDrawing) -> Result<&'static str> {
     let drawing_file = match cutout.format {
         ImageFormat::Jpeg => "drawing.jpg",
         _ => "drawing.png",

@@ -66,6 +66,33 @@ test('a Player can retry a blank Drawing and send a Character to a live Stage', 
     .getByRole('button', { name: 'Start Stage & Audio', exact: true })
     .click();
   await expect(stage.getByTestId('ws-status')).toHaveText('Live');
+  const readStage = () =>
+    stage.getByTestId('stage-canvas').evaluate(
+      (canvas: HTMLCanvasElement) =>
+        new Promise<number>((resolve, reject) => {
+          requestAnimationFrame(() => {
+            const gl = canvas.getContext('webgl2');
+            if (!gl) {
+              reject(new Error('WebGL2 is unavailable'));
+              return;
+            }
+            const { drawingBufferWidth: width, drawingBufferHeight: height } =
+              gl;
+            const pixels = new Uint8Array(width * height * 4);
+            gl.readPixels(
+              0,
+              0,
+              width,
+              height,
+              gl.RGBA,
+              gl.UNSIGNED_BYTE,
+              pixels,
+            );
+            resolve(pixels.reduce((sum, channel) => sum + channel, 0));
+          });
+        }),
+    );
+  const emptyStage = await readStage();
 
   await page.goto('/join');
   const picker = page.getByLabel('Take or choose a picture');
@@ -132,27 +159,14 @@ test('a Player can retry a blank Drawing and send a Character to a live Stage', 
   await expect(page.getByRole('status')).toContainText('Orbit is on Stage');
   await expect(stage.getByTestId('stage-count')).toHaveText('1/10 on Stage');
   await expect(stage.getByText('Orbit', { exact: true })).toBeVisible();
-  await expect
-    .poll(() =>
-      stage.getByTestId('stage-canvas').evaluate(
-        (canvas: HTMLCanvasElement) =>
-          new Promise<number>((resolve) => {
-            requestAnimationFrame(() => {
-              const gl = canvas.getContext('webgl2');
-              if (!gl) {
-                resolve(0);
-                return;
-              }
-              const pixel = new Uint8Array(4);
-              const x = Math.floor(gl.drawingBufferWidth * 0.084);
-              const y = Math.floor(gl.drawingBufferHeight * 0.43);
-              gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-              resolve(pixel[0]);
-            });
-          }),
-      ),
-    )
-    .toBeGreaterThan(200);
+  await expect.poll(readStage).not.toBe(emptyStage);
   await expect(stage.getByTestId('audio-unlock-overlay')).toBeHidden();
+
+  await stage.reload();
+  await stage
+    .getByRole('button', { name: 'Start Stage & Audio', exact: true })
+    .click();
+  await expect(stage.getByText('Orbit', { exact: true })).toBeVisible();
+  await expect.poll(readStage).not.toBe(emptyStage);
   expect(errors).toEqual([]);
 });

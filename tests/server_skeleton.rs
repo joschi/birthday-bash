@@ -215,9 +215,21 @@ async fn shadowed_drawing_joins_stage_and_survives_restart() {
     assert!(server.await.unwrap_err().is_cancelled());
 
     let restarted = build_test_app(dir.path(), join_url, None).await;
-    let response = get(restarted.clone(), "/api/room").await;
-    let room: serde_json::Value = serde_json::from_slice(&response).unwrap();
-    assert_eq!(room, event["room"]);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(axum::serve(listener, restarted.clone()).into_future());
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
+        .await
+        .unwrap();
+    let message = tokio::time::timeout(std::time::Duration::from_secs(2), ws.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let initial: serde_json::Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+    assert_eq!(initial, event);
+    ws.close(None).await.unwrap();
+    server.abort();
 
     let rig = get(restarted.clone(), character["rig_url"].as_str().unwrap()).await;
     let rig: serde_json::Value = serde_json::from_slice(&rig).unwrap();
@@ -241,6 +253,29 @@ async fn shadowed_drawing_joins_stage_and_survives_restart() {
         255
     );
     assert_eq!(cutout.get_pixel(0, 0).0[3], 0);
+    let vertices = rig["mesh"]["vertices"].as_array().unwrap();
+    let twice_mesh_area: f64 = rig["mesh"]["triangles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|triangle| {
+            let corners: Vec<_> = triangle
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|index| {
+                    let vertex = &vertices[index.as_u64().unwrap() as usize];
+                    (vertex[0].as_f64().unwrap(), vertex[1].as_f64().unwrap())
+                })
+                .collect();
+            let [(ax, ay), (bx, by), (cx, cy)] = corners[..] else {
+                panic!("Each mesh face must have three vertices");
+            };
+            ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)).abs()
+        })
+        .sum();
+    let opaque = cutout.pixels().filter(|pixel| pixel[3] == 255).count();
+    assert_eq!(twice_mesh_area, 2.0 * opaque as f64);
 }
 
 async fn get(app: Router, path: &str) -> Vec<u8> {
@@ -277,7 +312,22 @@ fn shadowed_paper(with_drawing: bool) -> Vec<u8> {
 async fn blank_or_unreadable_drawing_returns_a_retry_message() {
     let dir = TempDir::new().unwrap();
     let app = build_test_app(dir.path(), "http://127.0.0.1:8080/join", None).await;
-    for drawing in [shadowed_paper(false), b"unreadable drawing".to_vec()] {
+    let partial_shadow = image::GrayImage::from_fn(320, 240, |x, y| {
+        image::Luma([if (75..245).contains(&x) && (100..114).contains(&y) {
+            120
+        } else {
+            240
+        }])
+    });
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    partial_shadow
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    for drawing in [
+        shadowed_paper(false),
+        bytes.into_inner(),
+        b"unreadable drawing".to_vec(),
+    ] {
         let response = upload_drawing(app.clone(), &drawing).await;
         assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
         let body = response.into_body().collect().await.unwrap().to_bytes();
@@ -285,4 +335,31 @@ async fn blank_or_unreadable_drawing_returns_a_retry_message() {
     }
     let room: serde_json::Value = serde_json::from_slice(&get(app, "/api/room").await).unwrap();
     assert_eq!(room["active_stage_count"], 0);
+}
+
+#[tokio::test]
+async fn a_solid_figure_on_shadowed_paper_joins_stage() {
+    let dir = TempDir::new().unwrap();
+    let app = build_test_app(dir.path(), "http://127.0.0.1:8080/join", None).await;
+    let paper = image::GrayImage::from_fn(320, 240, |x, y| {
+        let light = if x < 160 { 150 } else { 240 };
+        image::Luma([if (100..220).contains(&x) && (65..175).contains(&y) {
+            light / 5
+        } else {
+            light
+        }])
+    });
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    paper.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    let response = upload_drawing(app.clone(), bytes.get_ref()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let character: serde_json::Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let png = get(app, character["texture_url"].as_str().unwrap()).await;
+    let cutout = image::load_from_memory(&png).unwrap().to_rgba8();
+    assert!(cutout.width() >= 120 && cutout.height() >= 110);
+    assert_eq!(
+        cutout.get_pixel(cutout.width() / 2, cutout.height() / 2).0[3],
+        255
+    );
 }

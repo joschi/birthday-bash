@@ -15,20 +15,20 @@ const MAX_SIDE: u32 = 1600;
 const PAPER: Luma<u8> = Luma([0]);
 const INK: Luma<u8> = Luma([255]);
 
-pub(super) struct Cutout {
+pub(super) struct ProcessedDrawing {
     pub format: ImageFormat,
     pub texture: RgbaImage,
     pub rig: WobbleRig,
 }
 
-pub(super) fn process(bytes: &[u8]) -> Option<Cutout> {
+pub(super) fn process(bytes: &[u8]) -> Option<ProcessedDrawing> {
     let (drawing, format) = decode(bytes)?;
     let gray = DynamicImage::ImageRgba8(drawing.clone()).into_luma8();
     let ink = threshold(&gray);
     let mask = dominant_figure(&ink)?;
     let texture = extract_texture(&drawing, &mask);
     let rig = WobbleRig::from_texture(&texture)?;
-    Some(Cutout {
+    Some(ProcessedDrawing {
         format,
         texture,
         rig,
@@ -95,16 +95,40 @@ fn threshold(gray: &GrayImage) -> GrayImage {
     // Use the darker estimate near shadow edges to reduce false ink.
     let background = grayscale_erode(&smooth, &Mask::square(2));
     let background = imageops::resize(&background, width, height, FilterType::Triangle);
+    let dark_ink_limit = u16::from(shaded_paper_level(gray)) * 42 / 100;
     let ink = GrayImage::from_fn(width, height, |x, y| {
         let light = u16::from(background.get_pixel(x, y)[0]);
         let pixel = u16::from(gray.get_pixel(x, y)[0]);
-        if pixel * 100 < light * 75 && pixel + 16 < light {
+        if (pixel * 2 < light && pixel + 16 < light) || pixel < dark_ink_limit {
             INK
         } else {
             PAPER
         }
     });
     close(&ink, Norm::LInf, (side / 400).clamp(1, 4) as u8)
+}
+
+fn shaded_paper_level(gray: &GrayImage) -> u8 {
+    // Broad ink can remain in the local estimate. Sample the paper at the border.
+    let (width, height) = gray.dimensions();
+    let mut histogram = [0; 256];
+    for x in 0..width {
+        histogram[gray.get_pixel(x, 0)[0] as usize] += 1;
+        histogram[gray.get_pixel(x, height - 1)[0] as usize] += 1;
+    }
+    for y in 0..height {
+        histogram[gray.get_pixel(0, y)[0] as usize] += 1;
+        histogram[gray.get_pixel(width - 1, y)[0] as usize] += 1;
+    }
+    let lower_decile = (width + height).div_ceil(5);
+    let mut count = 0;
+    for (level, frequency) in histogram.into_iter().enumerate() {
+        count += frequency;
+        if count >= lower_decile {
+            return level as u8;
+        }
+    }
+    0
 }
 
 fn dominant_figure(ink: &GrayImage) -> Option<GrayImage> {

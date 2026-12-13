@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { loadStageCharacter, type StageCharacter } from './stageCharacter';
 import type { Character } from './types';
 
-interface StageSlot {
+interface StageEntry {
   character: Character;
   controller: AbortController;
   visual?: StageCharacter;
@@ -36,30 +36,35 @@ export function createStageRenderer(
   floor.position.set(0, -3.4, -1);
   scene.add(floor);
 
-  const slots = new Map<string, StageSlot>();
+  const entries = new Map<string, StageEntry>();
   let showNameplates = true;
-  const positionCharacter = ({ character, visual }: StageSlot) => {
+  const positionCharacter = ({ character, visual }: StageEntry) => {
     if (!visual || character.slot === null) return;
     const slot = character.slot;
     const front = slot >= 5;
     const column = slot % 5;
     const y = front ? -3.85 : -1.65;
     const fraction = (column + (front ? 0.58 : 0.42)) / 5;
-    visual.group.position.set(
-      camera.left * (1 - 2 * fraction),
-      y,
-      front ? 1 : 0,
+    const stageWidth = camera.right - camera.left;
+    const paddedWidth = visual.aspect * 1.08 + 0.18;
+    const height = Math.min(1.7, stageWidth / paddedWidth);
+    const halfWidth = (height * paddedWidth) / 2;
+    const x = THREE.MathUtils.clamp(
+      camera.left + stageWidth * fraction,
+      camera.left + halfWidth,
+      camera.right - halfWidth,
     );
-    visual.group.scale.setScalar(1.7);
-    visual.label.style.left = `${fraction * 100}%`;
+    visual.group.position.set(x, y, front ? 1 : 0);
+    visual.group.scale.setScalar(height);
+    visual.label.style.left = `${((x - camera.left) / stageWidth) * 100}%`;
     visual.label.style.top = `${((camera.top - y + 0.08) / frustumHeight) * 100}%`;
     visual.label.textContent = character.name;
     visual.label.hidden = !showNameplates;
   };
-  const removeCharacter = (slot: StageSlot) => {
-    slot.controller.abort();
-    slot.visual?.dispose();
-    slots.delete(slot.character.id);
+  const removeCharacter = (entry: StageEntry) => {
+    entry.controller.abort();
+    entry.visual?.dispose();
+    entries.delete(entry.character.id);
   };
 
   const resize = () => {
@@ -72,7 +77,7 @@ export function createStageRenderer(
     camera.bottom = -frustumHeight / 2;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h, false);
-    slots.forEach(positionCharacter);
+    entries.forEach(positionCharacter);
   };
   resize();
   window.addEventListener('resize', resize);
@@ -80,8 +85,8 @@ export function createStageRenderer(
   let rafId = 0;
   const animate = (now: number) => {
     rafId = window.requestAnimationFrame(animate);
-    for (const slot of slots.values()) {
-      slot.visual?.animate(now, slot.character.slot ?? 0);
+    for (const entry of entries.values()) {
+      entry.visual?.animate(now, entry.character.slot ?? 0);
     }
     renderer.render(scene, camera);
   };
@@ -91,34 +96,34 @@ export function createStageRenderer(
     setCharacters(characters, nameplates) {
       showNameplates = nameplates;
       const active = new Set(characters.map(({ id }) => id));
-      for (const slot of slots.values()) {
-        if (!active.has(slot.character.id)) removeCharacter(slot);
+      for (const entry of entries.values()) {
+        if (!active.has(entry.character.id)) removeCharacter(entry);
       }
 
       for (const character of characters) {
-        const existing = slots.get(character.id);
+        const existing = entries.get(character.id);
         if (existing) {
           existing.character = character;
           positionCharacter(existing);
           continue;
         }
         const controller = new AbortController();
-        const slot: StageSlot = { character, controller };
-        slots.set(character.id, slot);
+        const entry: StageEntry = { character, controller };
+        entries.set(character.id, entry);
         void loadStageCharacter(character, controller.signal)
           .then((visual) => {
             if (controller.signal.aborted) {
               visual.dispose();
               return;
             }
-            slot.visual = visual;
+            entry.visual = visual;
             scene.add(visual.group);
             canvas.parentElement?.append(visual.label);
-            positionCharacter(slot);
+            positionCharacter(entry);
           })
           .catch((error) => {
             if (!controller.signal.aborted) {
-              slots.delete(character.id);
+              entries.delete(character.id);
               console.error('Could not show Character on Stage', error);
             }
           });
@@ -127,7 +132,7 @@ export function createStageRenderer(
     dispose: () => {
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
-      slots.forEach(removeCharacter);
+      entries.forEach(removeCharacter);
       floorGeo.dispose();
       floorMat.dispose();
       renderer.dispose();
