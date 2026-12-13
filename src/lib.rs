@@ -6,10 +6,10 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path as AxumPath, State};
+use axum::extract::{DefaultBodyLimit, Path as AxumPath, State};
 use axum::http::{StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use qrcode::QrCode;
 use qrcode::render::svg;
@@ -17,10 +17,15 @@ use rand::Rng;
 use rusqlite::Connection;
 use rust_embed::Embed;
 use serde::{Deserialize, Serialize};
-use tokio::sync::broadcast;
+use tokio::sync::{Semaphore, broadcast};
 use tower_http::services::ServeDir;
 
+mod character;
+mod drawing;
 mod pose;
+mod wobble;
+
+pub use character::Character;
 pub use pose::{
     BoundingBox, Keypoint, OrtPoseDetector, PoseDetection, PoseDetector, StubPoseDetector,
 };
@@ -69,6 +74,7 @@ pub struct RoomState {
     pub join_url: String,
     pub pin_required: bool,
     pub active_stage_count: usize,
+    pub characters: Vec<Character>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -83,6 +89,7 @@ struct AppState {
     db: Arc<Mutex<Connection>>,
     tx: broadcast::Sender<String>,
     _pose_detector: Arc<dyn PoseDetector>,
+    drawing_workers: Arc<Semaphore>,
 }
 
 /// Builds the top-level Axum router for HTTP and WebSocket routes.
@@ -99,11 +106,14 @@ pub async fn build_app_with_assets(
     std::fs::create_dir_all(&config.data_dir)?;
     let conn = init_db(&config.data_dir.join("birthday.db"))?;
     let (tx, _) = broadcast::channel(64);
+    let characters_dir = config.data_dir.join("characters");
+    std::fs::create_dir_all(&characters_dir)?;
     let state = AppState {
         config,
         db: Arc::new(Mutex::new(conn)),
         tx,
         _pose_detector: pose_detector,
+        drawing_workers: Arc::new(Semaphore::new(2)),
     };
 
     Ok(Router::new()
@@ -112,6 +122,11 @@ pub async fn build_app_with_assets(
         .route("/stage", get(serve_spa_index))
         .route("/host", get(serve_spa_index))
         .route("/api/room", get(get_room_state))
+        .route(
+            "/api/characters",
+            post(character::upload).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
+        )
+        .nest_service("/characters", ServeDir::new(characters_dir))
         .route("/api/qr.svg", get(get_qr_svg))
         .route("/ws", get(ws_upgrade))
         .route("/assets/{*file}", get(serve_asset_file))
@@ -163,7 +178,16 @@ fn init_db(db_path: &Path) -> Result<Connection> {
             show_nameplates INTEGER NOT NULL DEFAULT 1
         );
         INSERT OR IGNORE INTO room_state (id, show_mode, show_qr, show_nameplates)
-        VALUES (1, 'dance_party', 1, 1);",
+        VALUES (1, 'dance_party', 1, 1);
+        CREATE TABLE IF NOT EXISTS characters (
+            id TEXT PRIMARY KEY NOT NULL,
+            name TEXT NOT NULL,
+            rig_type TEXT NOT NULL,
+            drawing_file TEXT NOT NULL,
+            slot INTEGER UNIQUE CHECK (slot BETWEEN 0 AND 9),
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );",
     )?;
     Ok(conn)
 }
@@ -175,13 +199,15 @@ fn read_room_state(conn: &Connection, config: &AppConfig) -> Result<RoomState> {
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
 
+    let characters = character::read_stage(conn)?;
     Ok(RoomState {
         show_mode: ShowMode::from_db(&show_mode),
         show_qr: show_qr != 0,
         show_nameplates: show_nameplates != 0,
         join_url: config.join_url.clone(),
         pin_required: config.host_pin.is_some(),
-        active_stage_count: 0,
+        active_stage_count: characters.len(),
+        characters,
     })
 }
 
@@ -207,14 +233,17 @@ async fn ws_upgrade(ws: WebSocketUpgrade, State(state): State<AppState>) -> Resp
 }
 
 async fn handle_ws(mut socket: WebSocket, state: AppState) {
-    let initial = {
+    let (initial, mut rx) = {
         let Ok(conn) = state.db.lock() else {
             return;
         };
         let Ok(room) = read_room_state(&conn, &state.config) else {
             return;
         };
-        serde_json::to_string(&ServerEvent::RoomState { room })
+        (
+            serde_json::to_string(&ServerEvent::RoomState { room }),
+            state.tx.subscribe(),
+        )
     };
 
     if let Ok(json) = initial
@@ -223,7 +252,6 @@ async fn handle_ws(mut socket: WebSocket, state: AppState) {
         return;
     }
 
-    let mut rx = state.tx.subscribe();
     loop {
         tokio::select! {
             msg = socket.recv() => {

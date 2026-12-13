@@ -128,3 +128,59 @@ body,
   border-radius: 14px;
   padding: 18px;
 }
+
+.join-form,
+.join-form label {
+  display: grid;
+  gap: 8px;
+}
+
+.join-form {
+  gap: 16px;
+}
+
+.join-form input,
+.join-form button {
+  min-height: 44px;
+  max-width: 100%;
+  font: inherit;
+}
+
+.join-form input[type="text"],
+.join-form button {
+  border: 1px solid #49527c;
+  border-radius: 8px;
+  background: #252b48;
+  color: inherit;
+  padding: 8px 12px;
+}
+
+.join-form button {
+  background: #414e91;
+  cursor: pointer;
+}
+
+.join-form button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.join-form [role="status"] {
+  margin: 0;
+  min-height: 1.5em;
+}
+
+.stage-nameplate {
+  position: absolute;
+  transform: translateX(-50%);
+  max-width: 18%;
+  overflow: hidden;
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: #141625;
+  color: #f6f7fb;
+  font-size: clamp(10px, 1.5vw, 18px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}

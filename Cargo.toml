@@ -5,9 +5,11 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1.0"
-axum = { version = "0.8", features = ["ws"] }
+axum = { version = "0.8", features = ["multipart", "ws"] }
 clap = { version = "4.5", features = ["derive"] }
+fast_image_resize = { version = "6.2.0", default-features = false }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+imageproc = { version = "0.27.0", default-features = false }
 local-ip-address = "0.6"
 mime_guess = "2.0"
 ort = { version = "=2.0.0-rc.12", features = ["coreml"] }
@@ -17,6 +19,7 @@ rusqlite = { version = "0.33", features = ["bundled"] }
 rust-embed = "8.5"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+spade = { version = "2.15.1", default-features = false }
 tokio = { version = "1.44", features = ["full"] }
 tower-http = { version = "0.6", features = ["fs"] }
 tracing = "0.1"

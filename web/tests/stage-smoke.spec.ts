@@ -50,3 +50,109 @@ test('stage renders WebGL2 canvas, QR code, audio unlock, and live WebSocket sta
 
   expect(errors).toEqual([]);
 });
+
+test('a Player can retry a blank Drawing and send a Character to a live Stage', async ({
+  page,
+  context,
+}) => {
+  const stage = await context.newPage();
+  const errors: string[] = [];
+  stage.on('pageerror', (error) => errors.push(error.message));
+  stage.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  await stage.goto('/stage');
+  await stage
+    .getByRole('button', { name: 'Start Stage & Audio', exact: true })
+    .click();
+  await expect(stage.getByTestId('ws-status')).toHaveText('Live');
+
+  await page.goto('/join');
+  const picker = page.getByLabel('Take or choose a picture');
+  const pickDrawing = (blank: boolean) =>
+    picker.evaluate(async (input: HTMLInputElement, blank) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1800;
+      canvas.height = 900;
+      if (!blank) {
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Canvas 2D is unavailable');
+        ctx.lineWidth = 18;
+        ctx.beginPath();
+        ctx.ellipse(900, 450, 210, 300, 0, 0, 2 * Math.PI);
+        ctx.stroke();
+      }
+      const png = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob((blob) =>
+          blob ? resolve(blob) : reject(new Error('PNG encoding failed')),
+        );
+      });
+      const files = new DataTransfer();
+      files.items.add(new File([png], 'drawing.png', { type: 'image/png' }));
+      input.files = files.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }, blank);
+
+  await pickDrawing(true);
+  await page.getByRole('button', { name: 'Send to Stage' }).click();
+  await expect(page.getByRole('status')).toContainText('Try again');
+  await expect(stage.getByTestId('stage-count')).toHaveText('0/10 on Stage');
+
+  await pickDrawing(false);
+  await page.getByLabel('Character name').fill('Orbit');
+  const upload = page.waitForResponse((response) =>
+    response.url().endsWith('/api/characters'),
+  );
+  const texture = stage.waitForResponse((response) =>
+    response.url().endsWith('/cutout.png'),
+  );
+  await page.getByRole('button', { name: 'Send to Stage' }).click();
+
+  const response = await upload;
+  expect(response.status()).toBe(201);
+  const character = await response.json();
+  const jpeg = await page.evaluate(async (url: string) => {
+    const drawing = await (await fetch(url)).blob();
+    const bitmap = await createImageBitmap(drawing);
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D is unavailable');
+    ctx.drawImage(bitmap, 0, 0);
+    const pixel = Array.from(ctx.getImageData(0, 0, 1, 1).data);
+    const width = bitmap.width;
+    bitmap.close();
+    return { type: drawing.type, width, pixel };
+  }, character.drawing_url);
+  expect(jpeg).toEqual({
+    type: 'image/jpeg',
+    width: 1600,
+    pixel: [255, 255, 255, 255],
+  });
+  expect((await texture).ok()).toBe(true);
+  await expect(page.getByRole('status')).toContainText('Orbit is on Stage');
+  await expect(stage.getByTestId('stage-count')).toHaveText('1/10 on Stage');
+  await expect(stage.getByText('Orbit', { exact: true })).toBeVisible();
+  await expect
+    .poll(() =>
+      stage.getByTestId('stage-canvas').evaluate(
+        (canvas: HTMLCanvasElement) =>
+          new Promise<number>((resolve) => {
+            requestAnimationFrame(() => {
+              const gl = canvas.getContext('webgl2');
+              if (!gl) {
+                resolve(0);
+                return;
+              }
+              const pixel = new Uint8Array(4);
+              const x = Math.floor(gl.drawingBufferWidth * 0.084);
+              const y = Math.floor(gl.drawingBufferHeight * 0.43);
+              gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+              resolve(pixel[0]);
+            });
+          }),
+      ),
+    )
+    .toBeGreaterThan(200);
+  await expect(stage.getByTestId('audio-unlock-overlay')).toBeHidden();
+  expect(errors).toEqual([]);
+});

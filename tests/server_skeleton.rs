@@ -161,3 +161,128 @@ async fn websocket_sends_initial_room_state_on_connect() {
 
     server.abort();
 }
+
+fn upload_drawing(app: Router, drawing: &[u8]) -> impl Future<Output = axum::response::Response> {
+    let mut body = b"--drawing\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\nDancing Cake\r\n--drawing\r\nContent-Disposition: form-data; name=\"drawing\"; filename=\"drawing.png\"\r\nContent-Type: image/png\r\n\r\n".to_vec();
+    body.extend_from_slice(drawing);
+    body.extend_from_slice(b"\r\n--drawing--\r\n");
+    async move {
+        app.oneshot(
+            Request::post("/api/characters")
+                .header("content-type", "multipart/form-data; boundary=drawing")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn shadowed_drawing_joins_stage_and_survives_restart() {
+    let dir = TempDir::new().unwrap();
+    let join_url = "http://127.0.0.1:8080/join";
+    let app = build_test_app(dir.path(), join_url, None).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(axum::serve(listener, app.clone()).into_future());
+
+    let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
+        .await
+        .unwrap();
+    ws.next().await.unwrap().unwrap();
+
+    let drawing = shadowed_paper(true);
+    let response = upload_drawing(app, &drawing).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let character: serde_json::Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(character["name"], "Dancing Cake");
+    assert_eq!(character["slot"], 0);
+    assert_eq!(character["rig_type"], "wobble");
+
+    let message = tokio::time::timeout(std::time::Duration::from_secs(2), ws.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let event: serde_json::Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+    assert_eq!(event["room"]["active_stage_count"], 1);
+    assert_eq!(event["room"]["characters"][0], character);
+
+    ws.close(None).await.unwrap();
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+
+    let restarted = build_test_app(dir.path(), join_url, None).await;
+    let response = get(restarted.clone(), "/api/room").await;
+    let room: serde_json::Value = serde_json::from_slice(&response).unwrap();
+    assert_eq!(room, event["room"]);
+
+    let rig = get(restarted.clone(), character["rig_url"].as_str().unwrap()).await;
+    let rig: serde_json::Value = serde_json::from_slice(&rig).unwrap();
+    assert_eq!(rig["bones"][0]["name"], "root");
+    assert_eq!(rig["bones"][1]["name"], "torso");
+    assert_eq!(rig["bones"][2]["name"], "head");
+    assert!(!rig["mesh"]["triangles"].as_array().unwrap().is_empty());
+
+    assert_eq!(
+        get(
+            restarted.clone(),
+            character["drawing_url"].as_str().unwrap()
+        )
+        .await,
+        drawing
+    );
+    let png = get(restarted, character["texture_url"].as_str().unwrap()).await;
+    let cutout = image::load_from_memory(&png).unwrap().to_rgba8();
+    assert_eq!(
+        cutout.get_pixel(cutout.width() / 2, cutout.height() / 2).0[3],
+        255
+    );
+    assert_eq!(cutout.get_pixel(0, 0).0[3], 0);
+}
+
+async fn get(app: Router, path: &str) -> Vec<u8> {
+    let response = app
+        .oneshot(Request::get(path).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "{path}");
+    response
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes()
+        .to_vec()
+}
+
+fn shadowed_paper(with_drawing: bool) -> Vec<u8> {
+    let paper = image::GrayImage::from_fn(320, 240, |x, y| {
+        let radius = (i64::from(x) - 160).pow(2) + (i64::from(y) - 120).pow(2);
+        let shade = if x < 160 { 150 } else { 240 };
+        image::Luma([if with_drawing && (3_600..4_900).contains(&radius) {
+            shade / 5
+        } else {
+            shade
+        }])
+    });
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    paper.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    bytes.into_inner()
+}
+
+#[tokio::test]
+async fn blank_or_unreadable_drawing_returns_a_retry_message() {
+    let dir = TempDir::new().unwrap();
+    let app = build_test_app(dir.path(), "http://127.0.0.1:8080/join", None).await;
+    for drawing in [shadowed_paper(false), b"unreadable drawing".to_vec()] {
+        let response = upload_drawing(app.clone(), &drawing).await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        assert!(String::from_utf8_lossy(&body).contains("Try again"));
+    }
+    let room: serde_json::Value = serde_json::from_slice(&get(app, "/api/room").await).unwrap();
+    assert_eq!(room["active_stage_count"], 0);
+}
