@@ -21,7 +21,9 @@ use tokio::sync::broadcast;
 use tower_http::services::ServeDir;
 
 mod pose;
-pub use pose::{Keypoint, OrtPoseDetector, PoseDetection, PoseDetector, StubPoseDetector};
+pub use pose::{
+    BoundingBox, Keypoint, OrtPoseDetector, PoseDetection, PoseDetector, StubPoseDetector,
+};
 
 /// Embedded production bundle built from `web/`.
 #[derive(Embed)]

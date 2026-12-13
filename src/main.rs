@@ -58,6 +58,10 @@ async fn main() -> Result<()> {
     let pose_detector: Arc<dyn PoseDetector> = if model.try_exists()? {
         Arc::new(OrtPoseDetector::load(model)?)
     } else {
+        eprintln!(
+            "Pose model missing at {}. Humanoid pose detection is disabled.",
+            model.display()
+        );
         Arc::new(StubPoseDetector)
     };
     let app = build_app_with_assets(config, pose_detector, &assets_dir).await?;

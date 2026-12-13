@@ -8,7 +8,9 @@ use ort::value::{Tensor, TensorElementType, ValueType};
 
 const KEYPOINT_COUNT: usize = 17;
 const OUTPUT_CHANNELS: usize = 5 + KEYPOINT_COUNT * 3;
-const MIN_CONFIDENCE: f32 = 0.4;
+const MIN_DETECTION_CONFIDENCE: f32 = 0.55;
+const MIN_KEYPOINT_CONFIDENCE: f32 = 0.35;
+const MIN_VISIBLE_KEYPOINTS: usize = 8;
 
 /// Detection boundary for a normalized RGB Drawing.
 pub trait PoseDetector: Send + Sync {
@@ -18,11 +20,19 @@ pub trait PoseDetector: Send + Sync {
 /// The most confident humanoid detection in a Drawing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PoseDetection {
-    /// Left, top, right, and bottom in Drawing pixels.
-    pub bounds: [f32; 4],
+    pub bounds: BoundingBox,
     pub confidence: f32,
     /// Keypoints in COCO order.
     pub keypoints: [Keypoint; KEYPOINT_COUNT],
+}
+
+/// Box edges in Drawing pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BoundingBox {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -103,8 +113,18 @@ impl PoseDetector for OrtPoseDetector {
         // A portrait Drawing can arrive sideways with no orientation tag.
         if let Some(mut pose) = self.detect_once(&imageops::rotate270(drawing))? {
             let width = drawing.width() as f32;
-            let [left, top, right, bottom] = pose.bounds;
-            pose.bounds = [width - bottom, left, width - top, right];
+            let BoundingBox {
+                left,
+                top,
+                right,
+                bottom,
+            } = pose.bounds;
+            pose.bounds = BoundingBox {
+                left: width - bottom,
+                top: left,
+                right: width - top,
+                bottom: right,
+            };
             for point in &mut pose.keypoints {
                 (point.x, point.y) = (width - point.y, point.x);
             }
@@ -114,8 +134,18 @@ impl PoseDetector for OrtPoseDetector {
         let pose = self.detect_once(&imageops::rotate90(drawing))?;
         Ok(pose.map(|mut pose| {
             let height = drawing.height() as f32;
-            let [left, top, right, bottom] = pose.bounds;
-            pose.bounds = [top, height - right, bottom, height - left];
+            let BoundingBox {
+                left,
+                top,
+                right,
+                bottom,
+            } = pose.bounds;
+            pose.bounds = BoundingBox {
+                left: top,
+                top: height - right,
+                right: bottom,
+                bottom: height - left,
+            };
             for point in &mut pose.keypoints {
                 (point.x, point.y) = (point.y, height - point.x);
             }
@@ -176,7 +206,7 @@ impl OrtPoseDetector {
         for candidate in 0..candidates {
             let value = |channel: usize| values[channel * candidates + candidate];
             let confidence = value(4);
-            if !(MIN_CONFIDENCE..=1.0).contains(&confidence)
+            if !(MIN_DETECTION_CONFIDENCE..=1.0).contains(&confidence)
                 || best
                     .as_ref()
                     .is_some_and(|pose| pose.confidence >= confidence)
@@ -185,12 +215,18 @@ impl OrtPoseDetector {
             }
 
             let [cx, cy, w, h] = std::array::from_fn(&value);
-            let bounds = [
-                x(cx - w / 2.0),
-                y(cy - h / 2.0),
-                x(cx + w / 2.0),
-                y(cy + h / 2.0),
-            ];
+            if [cx, cy, w, h]
+                .iter()
+                .any(|coordinate| !coordinate.is_finite())
+            {
+                continue;
+            }
+            let bounds = BoundingBox {
+                left: x(cx - w / 2.0),
+                top: y(cy - h / 2.0),
+                right: x(cx + w / 2.0),
+                bottom: y(cy + h / 2.0),
+            };
             let keypoints = std::array::from_fn(|index| {
                 let start = 5 + index * 3;
                 Keypoint {
@@ -199,14 +235,18 @@ impl OrtPoseDetector {
                     confidence: value(start + 2),
                 }
             });
-            if bounds.iter().all(|coordinate| coordinate.is_finite())
-                && bounds[0] < bounds[2]
-                && bounds[1] < bounds[3]
+            if bounds.left < bounds.right
+                && bounds.top < bounds.bottom
                 && keypoints.iter().all(|point| {
                     point.x.is_finite()
                         && point.y.is_finite()
                         && (0.0..=1.0).contains(&point.confidence)
                 })
+                && keypoints
+                    .iter()
+                    .filter(|point| point.confidence >= MIN_KEYPOINT_CONFIDENCE)
+                    .count()
+                    >= MIN_VISIBLE_KEYPOINTS
             {
                 best = Some(PoseDetection {
                     bounds,

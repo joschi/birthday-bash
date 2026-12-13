@@ -25,11 +25,11 @@ GOLDEN_DRAWING_ID = 2841
 def stratified_order(groups, rng):
     """Interleave groups in proportion to their size."""
     ranked = []
-    for group in groups.values():
+    for stratum, group in groups.items():
         rng.shuffle(group)
-        ranked.extend(((index + 0.5) / len(group), rng.random(), item)
+        ranked.extend(((index + 0.5) / len(group), rng.random(), stratum, item)
                       for index, item in enumerate(group))
-    return [item for _, _, item in sorted(ranked)]
+    return [(stratum, item) for _, _, stratum, item in sorted(ranked)]
 
 
 def select_drawings(args):
@@ -75,16 +75,15 @@ def select_drawings(args):
     selected = selected[:count]
 
     # Sample validation across the selected strata.
-    strata = {item[0]: stratum for stratum, group in groups.items() for item in group}
     validation_groups = defaultdict(list)
-    for item in selected:
-        validation_groups[strata[item[0]]].append(item)
+    for stratum, item in selected:
+        validation_groups[stratum].append(item)
     validation_count = min(count - 1, max(1, round(count * 0.15)))
-    validation = {item[0] for item in
+    validation = {item[0] for _, item in
                   stratified_order(validation_groups, rng)[:validation_count]}
     if missing:
         print(f"Partial archive: {missing} annotated Drawings unavailable", flush=True)
-    return selected, validation
+    return [item for _, item in selected], validation
 
 
 def normalize(value, limit):

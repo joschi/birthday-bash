@@ -37,11 +37,12 @@ python scripts/pose/prepare.py \
 ```
 
 The subset is sampled by Drawing aspect ratio and bounding-box coverage. The
-seed controls selection and the train/validation split. Image links point to
-the extracted files. Each label contains a normalized box and 17 COCO
+seed controls selection and the train/validation split. The links point to
+the extracted Drawings. Each label contains a normalized box and 17 COCO
 keypoints, with visibility preserved.
 
-- Omit `--subset-size` to use the full dataset. The golden Drawing is held out.
+- Omit `--subset-size` to use the full dataset. The script excludes the test
+  Drawing from training and validation.
 - Add `--allow-partial` with `--subset-size` to use files from a partial extraction.
 - Use `--convert-only` to inspect labels and the split before training.
 - Use `--device cpu` on a CPU or a CUDA device number such as `--device 0` on a
