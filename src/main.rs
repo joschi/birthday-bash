@@ -6,7 +6,10 @@ use anyhow::Result;
 use clap::Parser;
 use tracing_subscriber::EnvFilter;
 
-use birthday_bash::{AppConfig, StubPoseDetector, build_app, detect_join_url, resolve_startup_pin};
+use birthday_bash::{
+    AppConfig, OrtPoseDetector, PoseDetector, StubPoseDetector, build_app_with_assets,
+    detect_join_url, resolve_startup_pin,
+};
 
 #[derive(Debug, Parser)]
 #[command(name = "birthday-bash", about = "Local animated drawings party server")]
@@ -18,6 +21,10 @@ struct Cli {
     /// Directory for persisted SQLite database and Character assets.
     #[arg(long, default_value = "data")]
     data_dir: PathBuf,
+
+    /// Directory for the pose model and starter assets.
+    #[arg(long)]
+    assets_dir: Option<PathBuf>,
 
     /// Disable the 4-digit PIN gate on /host.
     #[arg(long)]
@@ -40,7 +47,20 @@ async fn main() -> Result<()> {
         host_pin: host_pin.clone(),
     };
 
-    let app = build_app(config, Arc::new(StubPoseDetector)).await?;
+    let assets_dir = cli.assets_dir.unwrap_or_else(|| {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|directory| directory.join("assets")))
+            .filter(|directory| directory.is_dir())
+            .unwrap_or_else(|| PathBuf::from("assets"))
+    });
+    let model = assets_dir.join("drawn_humanoid_pose.onnx");
+    let pose_detector: Arc<dyn PoseDetector> = if model.try_exists()? {
+        Arc::new(OrtPoseDetector::load(model)?)
+    } else {
+        Arc::new(StubPoseDetector)
+    };
+    let app = build_app_with_assets(config, pose_detector, &assets_dir).await?;
     let addr = SocketAddr::from(([0, 0, 0, 0], cli.port));
     let listener = tokio::net::TcpListener::bind(addr).await?;
 

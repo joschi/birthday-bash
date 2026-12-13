@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720">
+  <defs>
+    <linearGradient id="wall" x2="0" y2="1">
+      <stop stop-color="#161735"/>
+      <stop offset="1" stop-color="#46316e"/>
+    </linearGradient>
+    <linearGradient id="floor" x2="0" y2="1">
+      <stop stop-color="#1b1739"/>
+      <stop offset="1" stop-color="#111122"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#wall)" d="M0 0h1280v720H0z"/>
+  <path fill="#7760cb" opacity=".22" d="M112 0h91l375 515H367zM1082 0h82L911 515H705z"/>
+  <path fill="#e16f9e" opacity=".16" d="M454 0h70l180 520H533zM766 0h61L757 520H607z"/>
+  <path fill="url(#floor)" d="M0 510h1280v210H0z"/>
+  <g fill="none" stroke="#ad80dc" stroke-opacity=".33" stroke-width="2">
+    <path d="M0 512h1280M0 557h1280M0 624h1280"/>
+    <path d="m340 512-260 208m365-208L301 720m248-208-48 208m187-208 48 208m55-208 144 208m-39-208 260 208"/>
+  </g>
+  <g fill="#f3a5ce" opacity=".8">
+    <circle cx="158" cy="33" r="13"/><circle cx="490" cy="30" r="10"/>
+    <circle cx="796" cy="30" r="10"/><circle cx="1123" cy="33" r="13"/>
+  </g>
+</svg>

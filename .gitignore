@@ -4,4 +4,6 @@
 /web/dist/
 /web/playwright-report/
 /web/test-results/
+/assets/drawn_humanoid_pose.onnx
+/scripts/pose/__pycache__/
 .DS_Store

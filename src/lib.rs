@@ -18,6 +18,10 @@ use rusqlite::Connection;
 use rust_embed::Embed;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
+use tower_http::services::ServeDir;
+
+mod pose;
+pub use pose::{Keypoint, OrtPoseDetector, PoseDetection, PoseDetector, StubPoseDetector};
 
 /// Embedded production bundle built from `web/`.
 #[derive(Embed)]
@@ -34,15 +38,6 @@ pub struct AppConfig {
     /// Optional 4-digit PIN guarding `/host`.
     pub host_pin: Option<String>,
 }
-
-/// Detection boundary injected at server startup (ONNX in production, stub in tests).
-pub trait PoseDetector: Send + Sync {}
-
-/// Deterministic test implementation of [`PoseDetector`].
-#[derive(Debug, Default)]
-pub struct StubPoseDetector;
-
-impl PoseDetector for StubPoseDetector {}
 
 /// Curated **Show Mode** presets for the **Stage**.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -90,6 +85,15 @@ struct AppState {
 
 /// Builds the top-level Axum router for HTTP and WebSocket routes.
 pub async fn build_app(config: AppConfig, pose_detector: Arc<dyn PoseDetector>) -> Result<Router> {
+    build_app_with_assets(config, pose_detector, Path::new("assets")).await
+}
+
+/// Builds the router with a separate directory for the starter assets.
+pub async fn build_app_with_assets(
+    config: AppConfig,
+    pose_detector: Arc<dyn PoseDetector>,
+    assets_dir: &Path,
+) -> Result<Router> {
     std::fs::create_dir_all(&config.data_dir)?;
     let conn = init_db(&config.data_dir.join("birthday.db"))?;
     let (tx, _) = broadcast::channel(64);
@@ -109,6 +113,13 @@ pub async fn build_app(config: AppConfig, pose_detector: Arc<dyn PoseDetector>) 
         .route("/api/qr.svg", get(get_qr_svg))
         .route("/ws", get(ws_upgrade))
         .route("/assets/{*file}", get(serve_asset_file))
+        .nest_service(
+            "/assets/backdrops",
+            ServeDir::new(assets_dir.join("backdrops")),
+        )
+        .nest_service("/assets/motion", ServeDir::new(assets_dir.join("motion")))
+        .nest_service("/assets/music", ServeDir::new(assets_dir.join("music")))
+        .nest_service("/assets/props", ServeDir::new(assets_dir.join("props")))
         .with_state(state))
 }
 
