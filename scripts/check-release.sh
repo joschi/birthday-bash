@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+fixture="$(cd "$(dirname "$0")/.." && pwd)/tests/fixtures/pose/upright.jpg"
+archive=${1:?Pass the release archive to check.}
+work=$(mktemp -d)
+server=
+trap 'if [[ -n "$server" ]]; then kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; fi; rm -rf "$work"' EXIT
+
+tar -xzf "$archive" -C "$work"
+bundle="$work/$(basename "$archive" .tar.gz)"
+test -r "$bundle/assets/drawn_humanoid_pose.onnx"
+case $(uname -s) in
+    Darwin) test -r "$bundle/libonnxruntime.dylib" ;;
+    Linux) test -r "$bundle/libonnxruntime.so" ;;
+esac
+
+cd "$work"
+env -i PATH=/usr/bin:/bin "$bundle/birthday-bash" --port 0 --data-dir "$work/data" >server.log 2>&1 &
+server=$!
+url=
+for ((attempt = 0; attempt < 300; attempt++)); do
+    url=$(sed -n 's|^Stage .*: \(http://127\.0\.0\.1:[0-9]*\)/stage$|\1|p' server.log)
+    [[ -z "$url" ]] || break
+    kill -0 "$server" 2>/dev/null || break
+    sleep 0.1
+done
+if [[ -z "$url" ]] || grep -q 'Pose model missing' server.log; then
+    cat server.log >&2
+    exit 1
+fi
+
+for route in join host stage; do
+    curl -fsS --max-time 10 "$url/$route" -o "$route.html"
+    grep -q 'Birthday Bash' "$route.html"
+done
+# Request the script named by the embedded HTML.
+script=$(sed -n 's|.*src="\(/assets/[^" ]*\.js\)".*|\1|p' stage.html)
+test -n "$script"
+curl -fsS --max-time 10 "$url$script" -o frontend.js
+test -s frontend.js
+for asset in backdrops/dance.svg motion/dance.bvh music/dance.ogg props/cake.svg; do
+    curl -fsS --max-time 10 "$url/assets/$asset" -o starter-asset
+    test -s starter-asset
+done
+curl -fsS --max-time 30 -F "drawing=@$fixture" -F 'name=Release Check' "$url/api/characters" -o character.json
+grep -q '"rig_type":"humanoid"' character.json
+printf 'Release smoke check passed for %s\n' "$(basename "$bundle")"

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::AppState;
 use crate::character::{
     self, DRAWING_JPEG, DRAWING_PNG, EditTarget, Publication, RIG_FILE, SavedCharacter,
-    TEXTURE_FILE, UploadError, drawing_permit, internal_error, random_id,
+    TEXTURE_FILE, UploadError, drawing_permit, drawing_request, internal_error, random_id,
 };
 use crate::drawing::{self, PreviewOptions};
 use crate::rig::{Bone, RigKind};
@@ -46,8 +46,9 @@ pub(super) async fn upload(
     State(state): State<AppState>,
     form: Multipart,
 ) -> Result<(StatusCode, Json<Preview>), UploadError> {
-    let permit = drawing_permit(&state)?;
+    let _request = drawing_request(&state)?;
     let (bytes, _) = character::read_upload(form).await?;
+    let permit = drawing_permit(&state).await?;
     let preview = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let (drawing, format) = drawing::normalize(&bytes).ok_or(RETRY)?;
@@ -90,7 +91,8 @@ pub(super) async fn reprocess(
     {
         return Err((StatusCode::BAD_REQUEST, "Check the preview settings."));
     }
-    let permit = drawing_permit(&state)?;
+    let _request = drawing_request(&state)?;
+    let permit = drawing_permit(&state).await?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let draft = state.config.data_dir.join("previews").join(&id);

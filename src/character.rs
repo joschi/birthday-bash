@@ -88,8 +88,9 @@ pub(super) async fn upload(
     State(state): State<AppState>,
     form: Multipart,
 ) -> Result<(StatusCode, Json<Character>), UploadError> {
-    let permit = drawing_permit(&state)?;
+    let _request = drawing_request(&state)?;
     let (bytes, name) = read_upload(form).await?;
+    let permit = drawing_permit(&state).await?;
     let character = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let unreadable = (StatusCode::UNPROCESSABLE_ENTITY, RETRY);
@@ -141,9 +142,9 @@ pub(super) async fn read_upload(mut form: Multipart) -> Result<(Bytes, String), 
     Ok((bytes, character_name(name.as_deref().unwrap_or_default())))
 }
 
-pub(super) fn drawing_permit(state: &AppState) -> Result<OwnedSemaphorePermit, UploadError> {
+pub(super) fn drawing_request(state: &AppState) -> Result<OwnedSemaphorePermit, UploadError> {
     state
-        .drawing_workers
+        .drawing_requests
         .clone()
         .try_acquire_owned()
         .map_err(|_| {
@@ -152,6 +153,15 @@ pub(super) fn drawing_permit(state: &AppState) -> Result<OwnedSemaphorePermit, U
                 "The Stage is busy. Try again in a moment.",
             )
         })
+}
+
+pub(super) async fn drawing_permit(state: &AppState) -> Result<OwnedSemaphorePermit, UploadError> {
+    state
+        .drawing_workers
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(internal_error)
 }
 
 fn character_name(name: &str) -> String {

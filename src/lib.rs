@@ -156,6 +156,7 @@ struct AppState {
     db: Arc<Mutex<Connection>>,
     tx: broadcast::Sender<String>,
     pose_detector: Arc<dyn PoseDetector>,
+    drawing_requests: Arc<Semaphore>,
     drawing_workers: Arc<Semaphore>,
     host_sessions: Arc<host::Sessions>,
 }
@@ -189,6 +190,7 @@ pub async fn build_app_with_assets(
         db: Arc::new(Mutex::new(conn)),
         tx,
         pose_detector,
+        drawing_requests: Arc::new(Semaphore::new(16)),
         drawing_workers: Arc::new(Semaphore::new(2)),
         host_sessions: Arc::new(host::Sessions::new()),
     };

@@ -1,8 +1,9 @@
-.PHONY: check check-fast check-pose lint test e2e hooks
+.PHONY: check check-fast check-pose lint test e2e hooks package
 
 check: check-fast
 	cargo build --bin birthday-bash
 	npm --prefix web run --ignore-scripts test:e2e
+	npm --prefix web run --ignore-scripts test:stage-load
 
 check-fast: lint test
 
@@ -25,6 +26,10 @@ test:
 
 e2e:
 	npm --prefix web run test:e2e
+	npm --prefix web run --ignore-scripts test:stage-load
+
+package:
+	./scripts/package-release.sh
 
 hooks:
 	git config core.hooksPath .githooks

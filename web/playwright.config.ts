@@ -1,5 +1,10 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const measureFrameRate = process.env.BIRTHDAY_BASH_CHROME_PERF === '1';
+const chromium = measureFrameRate
+  ? { channel: 'chrome', headless: false }
+  : { launchOptions: { args: ['--use-gl=angle', '--use-angle=swiftshader'] } };
+
 function stageReady(urlVariable: string): RegExp {
   return new RegExp(
     String.raw`Stage +\(/stage\): (?<${urlVariable}>http://127\.0\.0\.1:\d+)/stage`,
@@ -13,13 +18,13 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      testIgnore: '**/join-webkit.spec.ts',
-      use: {
-        browserName: 'chromium',
-        launchOptions: {
-          args: ['--use-gl=angle', '--use-angle=swiftshader'],
-        },
-      },
+      testIgnore: ['**/join-webkit.spec.ts', '**/stage-load.spec.ts'],
+      use: { browserName: 'chromium', ...chromium },
+    },
+    {
+      name: 'chromium-load',
+      testMatch: '**/stage-load.spec.ts',
+      use: { browserName: 'chromium', ...chromium },
     },
     {
       name: 'webkit',
@@ -50,6 +55,14 @@ export default defineConfig({
       command: 'node tests/serve-e2e.mjs',
       wait: {
         stdout: stageReady('birthday_bash_show_url'),
+      },
+      gracefulShutdown: { signal: 'SIGTERM', timeout: 2000 },
+      timeout: 30_000,
+    },
+    {
+      command: 'node tests/serve-e2e.mjs',
+      wait: {
+        stdout: stageReady('birthday_bash_load_url'),
       },
       gracefulShutdown: { signal: 'SIGTERM', timeout: 2000 },
       timeout: 30_000,

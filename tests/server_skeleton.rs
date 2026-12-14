@@ -1245,3 +1245,117 @@ async fn host_can_retry_when_character_files_could_not_be_removed() {
     assert_eq!(response.status(), StatusCode::OK);
     assert!(!directory.exists());
 }
+
+#[tokio::test]
+async fn ten_concurrent_previews_leave_the_stage_responsive() -> anyhow::Result<()> {
+    check_ten_previews(Arc::new(birthday_bash::StubPoseDetector), false).await
+}
+
+#[tokio::test]
+#[ignore = "requires a locally trained pose model"]
+async fn real_model_handles_ten_concurrent_previews() -> anyhow::Result<()> {
+    let model = std::env::var_os("BIRTHDAY_BASH_POSE_MODEL")
+        .unwrap_or_else(|| "assets/drawn_humanoid_pose.onnx".into());
+    let detector = Arc::new(birthday_bash::OrtPoseDetector::load(model)?);
+    check_ten_previews(detector, true).await
+}
+
+async fn check_ten_previews(
+    detector: Arc<dyn birthday_bash::PoseDetector>,
+    expect_humanoid: bool,
+) -> anyhow::Result<()> {
+    use std::time::{Duration, Instant};
+
+    use futures_util::future::join_all;
+    use serde_json::json;
+
+    let dir = TempDir::new()?;
+    let app = build_app(
+        AppConfig {
+            data_dir: dir.path().to_path_buf(),
+            join_url: "http://127.0.0.1:8080/join".into(),
+            host_pin: None,
+        },
+        detector,
+    )
+    .await?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let addr = listener.local_addr()?;
+    let server = tokio::spawn(axum::serve(listener, app.clone()).into_future());
+    let (mut stage, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws")).await?;
+    assert_eq!(next_room(&mut stage).await["track_playing"], false);
+
+    let upright = include_bytes!("fixtures/pose/upright.jpg");
+    let cake = include_bytes!("fixtures/pose/non-humanoid.png");
+    let start = Instant::now();
+    let uploads = join_all((0..10).map(|index| {
+        let app = app.clone();
+        async move {
+            let drawing: &[u8] = if expect_humanoid && index % 2 == 0 {
+                upright
+            } else {
+                cake
+            };
+            let response = upload_drawing_to(app, "/api/previews", drawing).await;
+            (response, start.elapsed())
+        }
+    }));
+    tokio::pin!(uploads);
+    let update = async {
+        let response = host_request(
+            app.clone(),
+            None,
+            Some(json!({
+                "action": "playback", "playing": true,
+            })),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(next_room(&mut stage).await["track_playing"], true);
+    };
+    tokio::select! {
+        biased;
+        _ = &mut uploads => panic!("Stage did not receive the update during the upload batch"),
+        result = tokio::time::timeout(Duration::from_secs(1), update) => {
+            result.expect("Stage update took more than one second under load");
+        }
+    }
+    eprintln!("Stage update during ten uploads: {:?}", start.elapsed());
+    let responses = tokio::time::timeout(Duration::from_secs(60), uploads).await?;
+    let mut slots = Vec::new();
+    for (index, (response, elapsed)) in responses.into_iter().enumerate() {
+        eprintln!("Drawing {} preview: {elapsed:?}", index + 1);
+        assert_eq!(
+            response.status(),
+            StatusCode::CREATED,
+            "Drawing {}",
+            index + 1
+        );
+        let preview = json_body(response).await;
+        let rig_type = if expect_humanoid && index % 2 == 0 {
+            "humanoid"
+        } else {
+            "wobble"
+        };
+        assert_eq!(preview["rig_type"], rig_type);
+        let response = post_json(
+            app.clone(),
+            &format!("/api/previews/{}/commit", preview["id"].as_str().unwrap()),
+            json!({
+                "name": format!("Player {}", index + 1),
+                "revision": preview["revision"],
+                "submission": format!("{index:032x}"),
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let saved = json_body(response).await;
+        slots.push(saved["slot"].as_u64().unwrap());
+        let room = next_room(&mut stage).await;
+        assert_eq!(room["track_playing"], true);
+        assert_eq!(room["active_stage_count"], index + 1);
+    }
+    assert_eq!(slots, (0..10).collect::<Vec<_>>());
+    server.abort();
+    Ok(())
+}
