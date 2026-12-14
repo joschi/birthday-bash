@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { type BvhMotion, loadBvhMotion, type MotionName } from './bvhMotion';
+import { type PerformanceFrame, performanceTracks } from './performanceTrack';
 import { loadStageCharacter, type StageCharacter } from './stageCharacter';
 import type { Character, RoomState } from './types';
 
@@ -19,14 +20,15 @@ export function createStageRenderer(
   root: HTMLElement,
   canvas: HTMLCanvasElement,
   spotlight: HTMLElement,
+  performanceFrame: () => PerformanceFrame | null,
 ): StageRendererHandle {
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
-    alpha: false,
+    alpha: true,
   });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setClearColor(0x181c30, 1);
+  renderer.setClearColor(0x181c30, 0);
 
   const scene = new THREE.Scene();
   const frustumHeight = 10;
@@ -34,7 +36,11 @@ export function createStageRenderer(
   camera.position.set(0, 0, 10);
 
   const floorGeo = new THREE.PlaneGeometry(40, 3.2);
-  const floorMat = new THREE.MeshBasicMaterial({ color: 0x252b48 });
+  const floorMat = new THREE.MeshBasicMaterial({
+    color: 0x181c30,
+    opacity: 0.22,
+    transparent: true,
+  });
   const floor = new THREE.Mesh(floorGeo, floorMat);
   floor.position.set(0, -3.4, -1);
   scene.add(floor);
@@ -43,9 +49,11 @@ export function createStageRenderer(
   const motionController = new AbortController();
   const motion: Partial<Record<MotionName, BvhMotion>> = {};
   const requested = new Set<MotionName>();
-  let trackPlaying = false;
   let showNameplates = true;
+  let hostSpotlight: string | null = null;
   let spotlightId: string | null = null;
+  let previousTurn: number | undefined;
+  let cueSpotlight: string | null = null;
 
   const requestMotion = (name: MotionName) => {
     if (requested.has(name)) return;
@@ -110,15 +118,39 @@ export function createStageRenderer(
   resize();
   window.addEventListener('resize', resize);
 
+  const updateSpotlight = (turn?: number) => {
+    if (turn === undefined) {
+      cueSpotlight = null;
+    } else if (
+      turn !== previousTurn ||
+      !cueSpotlight ||
+      !entries.has(cueSpotlight)
+    ) {
+      const occupied = [...entries.values()]
+        .filter(({ visual }) => visual)
+        .sort((a, b) => (a.character.slot ?? 0) - (b.character.slot ?? 0));
+      cueSpotlight = occupied[turn % occupied.length]?.character.id ?? null;
+    }
+    previousTurn = turn;
+    const next = hostSpotlight ?? cueSpotlight;
+    if (next === spotlightId) return;
+    spotlightId = next;
+    spotlight.hidden = true;
+    const entry = next && entries.get(next);
+    if (entry) positionCharacter(entry);
+  };
+
   let rafId = 0;
   const animate = (now: number) => {
     rafId = window.requestAnimationFrame(animate);
+    const performance = performanceFrame();
+    updateSpotlight(performance?.cue?.turn);
     for (const entry of entries.values()) {
       entry.visual?.animate(
         now,
         entry.character.slot ?? 0,
         motion,
-        trackPlaying,
+        performance,
       );
     }
     renderer.render(scene, camera);
@@ -128,14 +160,15 @@ export function createStageRenderer(
   return {
     setRoom(room) {
       const { characters } = room;
-      spotlightId = room.spotlight_character_id;
-      spotlight.hidden = true;
+      hostSpotlight = room.spotlight_character_id;
       showNameplates = room.show_nameplates;
-      trackPlaying = room.track_playing ?? false;
+
       if (characters.some(({ rig_type }) => rig_type === 'humanoid')) {
         requestMotion('idle');
         requestMotion('wave');
-        if (trackPlaying) requestMotion('dance');
+        const performanceMotion = performanceTracks[room.track].motion;
+        if (room.track_playing && performanceMotion)
+          requestMotion(performanceMotion);
       }
       const active = new Set(characters.map(({ id }) => id));
       for (const entry of entries.values()) {

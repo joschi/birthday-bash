@@ -1,0 +1,213 @@
+import { expect, test } from '@playwright/test';
+
+test('the Host directs three Show Modes on a live Stage', async ({
+  page: host,
+  context,
+}) => {
+  test.setTimeout(60_000);
+  const { process } = globalThis as typeof globalThis & {
+    process: { env: Record<string, string | undefined> };
+  };
+  const server = process.env.BIRTHDAY_BASH_SHOW_URL;
+  if (!server) throw new Error('Show test server did not start');
+
+  const stage = await context.newPage();
+  const player = await context.newPage();
+  const errors: string[] = [];
+  stage.on('pageerror', (error) => errors.push(error.message));
+  stage.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  await stage.addInitScript(() => {
+    const source = AudioBufferSourceNode.prototype;
+    const { start, stop } = source;
+    let starts = 0;
+    let stops = 0;
+    source.start = function (...args) {
+      start.apply(this, args);
+      document.documentElement.dataset.audioStarts = String(++starts);
+    };
+    source.stop = function (...args) {
+      stop.apply(this, args);
+      document.documentElement.dataset.audioStops = String(++stops);
+    };
+    const animationFrame = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (callback) =>
+      animationFrame(() => callback(5000));
+  });
+
+  await host.goto(`${server}/host`);
+  await stage.goto(`${server}/stage`);
+  await stage
+    .getByRole('button', { name: 'Start Stage & Audio', exact: true })
+    .click();
+  await player.goto(`${server}/join`);
+  await player
+    .getByLabel('Take or choose a picture')
+    .setInputFiles('../tests/fixtures/pose/non-humanoid.png');
+  await player.getByRole('button', { name: 'Preview Drawing' }).click();
+  await player.getByLabel('Rig type', { exact: true }).selectOption('humanoid');
+  await player.getByLabel('Character name').fill('Dancer');
+  const lobbyMotion = Promise.all([
+    stage.waitForResponse('**/assets/motion/idle.bvh'),
+    stage.waitForResponse('**/assets/motion/wave.bvh'),
+  ]);
+  await player.getByRole('button', { name: 'Send to Stage' }).click();
+  expect((await lobbyMotion).every((response) => response.ok())).toBe(true);
+  await expect(stage.getByText('Dancer', { exact: true })).toBeVisible();
+
+  const canvas = stage.getByTestId('stage-canvas');
+  const pose = () =>
+    canvas.evaluate(
+      (el: HTMLCanvasElement) =>
+        new Promise<{ hash: number; width: number }>((resolve) => {
+          requestAnimationFrame(() => {
+            const gl = el.getContext('webgl2');
+            if (!gl) throw new Error('WebGL2 is unavailable');
+            const { drawingBufferWidth: width, drawingBufferHeight: height } =
+              gl;
+            const pixels = new Uint8Array(width * height * 4);
+            gl.readPixels(
+              0,
+              0,
+              width,
+              height,
+              gl.RGBA,
+              gl.UNSIGNED_BYTE,
+              pixels,
+            );
+            if (gl.getError() !== gl.NO_ERROR)
+              throw new Error('Stage WebGL error');
+            let hash = 0;
+            let left = width;
+            let right = -1;
+            for (let pixel = 0; pixel < width * height; pixel++) {
+              const alpha = pixels[pixel * 4 + 3];
+              hash = (Math.imul(hash, 31) + alpha) | 0;
+              if (alpha >= 240) {
+                const x = pixel % width;
+                left = Math.min(left, x);
+                right = Math.max(right, x);
+              }
+            }
+            resolve({ hash, width: Math.max(0, right - left + 1) });
+          });
+        }),
+    );
+  const audio = stage.locator('html');
+  const play = host.getByRole('button', { name: 'Play', exact: true });
+  const pause = host.getByRole('button', { name: 'Pause', exact: true });
+  const idle = await pose();
+
+  expect(idle.width).toBeGreaterThan(0);
+  const dance = stage.waitForResponse('**/assets/motion/dance.bvh');
+  await play.click();
+  expect((await dance).ok()).toBe(true);
+  await expect(audio).toHaveAttribute('data-audio-starts', '1');
+  // Measure the pose width so vertical beat bounce cannot pass this check.
+  await expect
+    .poll(async () => Math.abs((await pose()).width - idle.width))
+    .toBeGreaterThan(2);
+  const lateStage = await context.newPage();
+  const lateTrack = lateStage.waitForResponse('**/assets/music/dance.ogg');
+  await lateStage.goto(`${server}/stage`);
+  await lateStage
+    .getByRole('button', { name: 'Start Stage & Audio', exact: true })
+    .click();
+  expect((await lateTrack).ok()).toBe(true);
+  await lateStage.close();
+  await pause.click();
+  await expect(audio).toHaveAttribute('data-audio-stops', '1');
+  await expect.poll(pose).toEqual(idle);
+
+  const mode = host.getByRole('combobox', { name: 'Show Mode', exact: true });
+  await mode.selectOption('birthday_bash');
+  await host.getByLabel('Birthday Name').fill('Ari');
+  await host.getByLabel('Birthday age').fill('8');
+  await host.getByRole('button', { name: 'Save birthday' }).click();
+  await expect(
+    stage.getByRole('heading', { name: 'Happy Birthday, Ari!' }),
+  ).toBeVisible();
+  await expect(stage.getByText('Age 8')).toBeVisible();
+  await expect(
+    stage.getByRole('img', { name: 'Birthday cake with candles' }),
+  ).toBeVisible();
+  await host.reload();
+  await expect(host.getByLabel('Birthday Name')).toHaveValue('Ari');
+  await expect(host.getByLabel('Birthday age')).toHaveValue('8');
+  await play.click();
+  await expect(audio).toHaveAttribute('data-audio-starts', '2');
+  await expect(stage.getByTestId('birthday-confetti')).toBeVisible();
+  expect((await pose()).width).toBeGreaterThan(0);
+
+  await pause.click();
+  await mode.selectOption('rhyme_theater');
+  await host
+    .getByRole('combobox', { name: 'Track', exact: true })
+    .selectOption('twinkle_slow');
+  const rhyme = stage.waitForResponse('**/assets/music/twinkle-slow.ogg');
+  await play.click();
+  expect((await rhyme).ok()).toBe(true);
+  await expect(audio).toHaveAttribute('data-audio-starts', '3');
+  await expect(stage.getByText('Twinkle, twinkle, little star')).toBeVisible();
+  await expect(stage.getByTestId('stage-spotlight')).toBeVisible();
+  await expect(stage.getByTestId('theater-curtains')).toBeVisible();
+  await host
+    .getByRole('combobox', { name: 'Backdrop', exact: true })
+    .selectOption('dance_party');
+  await expect(stage.getByTestId('stage-backdrop')).toHaveAttribute(
+    'src',
+    '/assets/backdrops/dance.svg',
+  );
+
+  const firstSpotlight = await stage
+    .getByTestId('stage-spotlight')
+    .getAttribute('style');
+  const uploads = await player.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 120;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D is unavailable');
+    ctx.fillStyle = 'white';
+    ctx.fillRect(0, 0, 120, 120);
+    ctx.fillStyle = 'black';
+    ctx.fillRect(42, 24, 36, 72);
+    const drawing = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((blob) =>
+        blob ? resolve(blob) : reject(new Error('PNG encoding failed')),
+      );
+    });
+    const slots = [];
+    for (let index = 2; index <= 10; index++) {
+      const body = new FormData();
+      body.append('name', `Star ${index}`);
+      body.append('drawing', drawing, 'drawing.png');
+      const response = await fetch('/api/characters', { method: 'POST', body });
+      if (!response.ok) throw new Error(await response.text());
+      slots.push((await response.json()).slot);
+    }
+    return slots;
+  });
+  expect(uploads).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  await expect(stage.getByText('Star 10', { exact: true })).toBeVisible();
+  await expect(stage.getByTestId('stage-count')).toHaveText('10/10 on Stage');
+  await expect(stage.getByText('How I wonder what you are')).toBeVisible({
+    timeout: 8500,
+  });
+  await expect(stage.getByTestId('stage-spotlight')).not.toHaveAttribute(
+    'style',
+    firstSpotlight ?? '',
+  );
+  await expect(audio).toHaveAttribute('data-audio-starts', '3');
+  await expect(audio).toHaveAttribute('data-audio-stops', '2');
+  expect((await pose()).width).toBeGreaterThan(0);
+
+  await mode.selectOption('dance_party');
+  await expect(audio).toHaveAttribute('data-audio-starts', '4');
+  expect((await pose()).width).toBeGreaterThan(0);
+  await mode.selectOption('birthday_bash');
+  await expect(audio).toHaveAttribute('data-audio-starts', '5');
+  await expect(stage.getByTestId('birthday-confetti')).toBeVisible();
+  expect((await pose()).width).toBeGreaterThan(0);
+  expect(errors).toEqual([]);
+});

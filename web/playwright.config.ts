@@ -40,5 +40,13 @@ export default defineConfig({
       gracefulShutdown: { signal: 'SIGTERM', timeout: 2000 },
       timeout: 30_000,
     },
+    {
+      command: 'node tests/serve-e2e.mjs',
+      wait: {
+        stdout: /Stage +\(\/stage\): (?<birthday_bash_show_url>http:\/\/127\.0\.0\.1:\d+)\/stage/,
+      },
+      gracefulShutdown: { signal: 'SIGTERM', timeout: 2000 },
+      timeout: 30_000,
+    },
   ],
 });

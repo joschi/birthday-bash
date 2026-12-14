@@ -2,6 +2,8 @@ export const STAGE_CAPACITY = 10;
 
 export type ShowMode = 'dance_party' | 'birthday_bash' | 'rhyme_theater';
 
+export type Track = 'dance' | 'happy_birthday' | 'twinkle' | 'twinkle_slow';
+
 export interface Character {
   id: string;
   name: string;
@@ -14,7 +16,13 @@ export interface Character {
 export interface RoomState {
   show_mode: ShowMode;
   show_qr: boolean;
-  track_playing?: boolean;
+  track: Track;
+  backdrop: ShowMode;
+  birthday_name: string;
+  birthday_age: number | null;
+  track_playing: boolean;
+  track_started_at_ms: number | null;
+  track_elapsed_ms: number;
   show_nameplates: boolean;
   spotlight_character_id: string | null;
   join_url: string;

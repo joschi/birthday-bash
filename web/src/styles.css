@@ -359,3 +359,172 @@ body,
 .host-login input {
   width: 7em;
 }
+
+.stage-backdrop,
+.stage-lights,
+.stage-confetti,
+.stage-curtains {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.stage-backdrop {
+  object-fit: cover;
+}
+
+.stage-canvas {
+  position: relative;
+}
+
+.stage-lights {
+  background:
+    conic-gradient(
+      from 156deg at 18% 0%,
+      transparent,
+      #7d8bff 22deg,
+      transparent 46deg
+    ),
+    conic-gradient(
+      from 157deg at 83% 0%,
+      transparent,
+      #ff73c0 20deg,
+      transparent 44deg
+    );
+  filter: hue-rotate(calc(var(--beam-hue, 0) * 1deg));
+}
+
+.stage-birthday {
+  position: absolute;
+  z-index: 1;
+  top: 5%;
+  left: 50%;
+  width: min(60%, 56rem);
+  transform: translateX(-50%);
+  text-align: center;
+  color: #52223c;
+  pointer-events: none;
+}
+
+.stage-birthday h1 {
+  margin: 0;
+  font:
+    bold clamp(1.25rem, 5vw, 4rem) Georgia,
+    serif;
+  overflow-wrap: anywhere;
+}
+
+.stage-birthday p {
+  margin: 0.25em 0;
+  font-weight: bold;
+}
+
+.stage-birthday img {
+  width: min(28%, 20vh);
+  display: block;
+  margin: 0 auto;
+}
+
+.stage-confetti {
+  z-index: 1;
+}
+
+.stage-confetti i {
+  position: absolute;
+  left: var(--x);
+  top: -1rem;
+  width: 0.5rem;
+  height: 0.82rem;
+  border-radius: 2px;
+  background: hsl(var(--hue) 77% 51%);
+  animation: stage-confetti 5s var(--delay) linear infinite;
+}
+
+@keyframes stage-confetti {
+  to {
+    transform: translate(var(--drift), 105vh) rotate(680deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage-confetti i {
+    animation-play-state: paused;
+  }
+}
+
+.stage-curtains::before,
+.stage-curtains::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: min(12%, 9rem);
+  height: 43%;
+  border-bottom: 4px solid #e6ad58;
+  background: repeating-linear-gradient(
+    90deg,
+    #541c43,
+    #91264d 21%,
+    #541c43 40%
+  );
+}
+
+.stage-curtains::before {
+  left: 0;
+  border-bottom-right-radius: 100%;
+}
+
+.stage-curtains::after {
+  right: 0;
+  border-bottom-left-radius: 100%;
+}
+
+.stage-caption,
+.stage-audio-error {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  bottom: 1%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 62%;
+  text-align: center;
+  margin: 0;
+  padding: 0.35em 0.8em;
+  border-radius: 0.45em;
+  background: #141625;
+}
+
+.stage-caption {
+  font:
+    bold clamp(0.95rem, 2.4vw, 2.2rem) Georgia,
+    serif;
+}
+
+.stage-audio-error {
+  bottom: 8%;
+}
+
+.stage-hud,
+.stage-qr {
+  z-index: 3;
+}
+
+.host-tools label :is(select, input:not([type="checkbox"])) {
+  display: block;
+  max-width: 100%;
+}
+
+.host-shell :is(.host-birthday-name, .host-birthday-age) {
+  font: inherit;
+  color: inherit;
+  background: #141625;
+  border: 1px solid #666d88;
+  border-radius: 8px;
+  padding: 0.45rem 0.6rem;
+}
+
+.host-birthday-age {
+  width: 6rem;
+}

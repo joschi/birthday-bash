@@ -5,7 +5,7 @@ use std::fs;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -68,12 +68,73 @@ impl ShowMode {
             _ => Self::DanceParty,
         }
     }
+
+    fn as_db(self) -> &'static str {
+        match self {
+            Self::DanceParty => "dance_party",
+            Self::BirthdayBash => "birthday_bash",
+            Self::RhymeTheater => "rhyme_theater",
+        }
+    }
+
+    fn default_track(self) -> Track {
+        match self {
+            Self::DanceParty => Track::Dance,
+            Self::BirthdayBash => Track::HappyBirthday,
+            Self::RhymeTheater => Track::Twinkle,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Track {
+    Dance,
+    HappyBirthday,
+    Twinkle,
+    TwinkleSlow,
+}
+
+impl Track {
+    fn from_db(value: &str) -> Option<Self> {
+        match value {
+            "dance" => Some(Self::Dance),
+            "happy_birthday" => Some(Self::HappyBirthday),
+            "twinkle" => Some(Self::Twinkle),
+            "twinkle_slow" => Some(Self::TwinkleSlow),
+            _ => None,
+        }
+    }
+
+    fn as_db(self) -> &'static str {
+        match self {
+            Self::Dance => "dance",
+            Self::HappyBirthday => "happy_birthday",
+            Self::Twinkle => "twinkle",
+            Self::TwinkleSlow => "twinkle_slow",
+        }
+    }
+
+    fn show_mode(self) -> ShowMode {
+        match self {
+            Self::Dance => ShowMode::DanceParty,
+            Self::HappyBirthday => ShowMode::BirthdayBash,
+            Self::Twinkle | Self::TwinkleSlow => ShowMode::RhymeTheater,
+        }
+    }
 }
 
 /// Persisted snapshot of the single active party room.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct RoomState {
     pub show_mode: ShowMode,
+    pub track: Track,
+    pub backdrop: ShowMode,
+    pub birthday_name: String,
+    pub birthday_age: Option<u8>,
+    pub track_playing: bool,
+    pub track_started_at_ms: Option<i64>,
+    pub track_elapsed_ms: i64,
     pub show_qr: bool,
     pub show_nameplates: bool,
     pub spotlight_character_id: Option<String>,
@@ -207,6 +268,12 @@ fn init_db(db_path: &Path) -> Result<Connection> {
         );
         INSERT OR IGNORE INTO room_state (id, show_mode, show_qr, show_nameplates)
         VALUES (1, 'dance_party', 1, 1);
+        CREATE TABLE IF NOT EXISTS settings (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            birthday_name TEXT NOT NULL DEFAULT '',
+            birthday_age INTEGER
+        );
+        INSERT OR IGNORE INTO settings (id) VALUES (1);
         CREATE TABLE IF NOT EXISTS characters (
             id TEXT PRIMARY KEY NOT NULL,
             name TEXT NOT NULL,
@@ -235,17 +302,23 @@ fn init_db(db_path: &Path) -> Result<Connection> {
             )?;
         }
     }
-    let spotlight_column: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('room_state')
-         WHERE name = 'spotlight_character_id')",
-        [],
-        |row| row.get(0),
-    )?;
-    if !spotlight_column {
-        conn.execute(
-            "ALTER TABLE room_state ADD COLUMN spotlight_character_id TEXT",
-            [],
-        )?;
+    let room_columns = conn
+        .prepare("PRAGMA table_info(room_state)")?
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (column, definition) in [
+        ("spotlight_character_id", "TEXT"),
+        ("track_started_at_ms", "INTEGER"),
+        ("track_offset_ms", "INTEGER NOT NULL DEFAULT 0"),
+        ("track", "TEXT"),
+        ("backdrop", "TEXT"),
+    ] {
+        if !room_columns.iter().any(|name| name == column) {
+            conn.execute(
+                &format!("ALTER TABLE room_state ADD COLUMN {column} {definition}"),
+                [],
+            )?;
+        }
     }
     character::init_assets(&mut conn)?;
     Ok(conn)
@@ -295,32 +368,49 @@ fn commit_room_change(state: &AppState, tx: rusqlite::Transaction<'_>) -> Result
     Ok(())
 }
 
+fn unix_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+
 fn read_room_state(conn: &Connection, config: &AppConfig) -> Result<RoomState> {
-    let (show_mode, show_qr, show_nameplates, spotlight_character_id) = conn.query_row(
-        "SELECT show_mode, show_qr, show_nameplates, spotlight_character_id
-             FROM room_state WHERE id = 1",
+    let characters = character::read_stage(conn)?;
+    Ok(conn.query_row(
+        "SELECT show_mode, show_qr, show_nameplates, spotlight_character_id,
+                track_started_at_ms, track_offset_ms, track, backdrop,
+                birthday_name, birthday_age
+         FROM room_state JOIN settings USING (id) WHERE id = 1",
         [],
         |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, bool>(1)?,
-                row.get::<_, bool>(2)?,
-                row.get(3)?,
-            ))
+            let show_mode = ShowMode::from_db(&row.get::<_, String>(0)?);
+            let started_at = row.get::<_, Option<i64>>(4)?;
+            let offset = row.get::<_, i64>(5)?;
+            let track = row.get::<_, Option<String>>(6)?;
+            let backdrop = row.get::<_, Option<String>>(7)?;
+            Ok(RoomState {
+                show_mode,
+                track: track
+                    .as_deref()
+                    .and_then(Track::from_db)
+                    .unwrap_or_else(|| show_mode.default_track()),
+                backdrop: backdrop.as_deref().map_or(show_mode, ShowMode::from_db),
+                birthday_name: row.get(8)?,
+                birthday_age: row.get(9)?,
+                track_playing: started_at.is_some(),
+                track_started_at_ms: started_at,
+                track_elapsed_ms: offset + started_at.map_or(0, |start| (unix_ms() - start).max(0)),
+                show_qr: row.get(1)?,
+                show_nameplates: row.get(2)?,
+                spotlight_character_id: row.get(3)?,
+                join_url: config.join_url.clone(),
+                pin_required: config.host_pin.is_some(),
+                active_stage_count: characters.len(),
+                characters,
+            })
         },
-    )?;
-
-    let characters = character::read_stage(conn)?;
-    Ok(RoomState {
-        show_mode: ShowMode::from_db(&show_mode),
-        show_qr,
-        show_nameplates,
-        spotlight_character_id,
-        join_url: config.join_url.clone(),
-        pin_required: config.host_pin.is_some(),
-        active_stage_count: characters.len(),
-        characters,
-    })
+    )?)
 }
 
 async fn get_room_state(State(state): State<AppState>) -> Result<Json<RoomState>, StatusCode> {

@@ -847,6 +847,109 @@ async fn host_request(
 }
 
 #[tokio::test]
+async fn host_playback_reaches_live_and_late_stage_connections() {
+    use serde_json::json;
+
+    let dir = TempDir::new().unwrap();
+    let join_url = "http://127.0.0.1:8080/join";
+    let app = build_test_app(dir.path(), join_url, None).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(axum::serve(listener, app.clone()).into_future());
+    let connect = || async {
+        let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
+            .await
+            .unwrap();
+        let initial = next_room(&mut socket).await;
+        (socket, initial)
+    };
+
+    let (mut stage, lobby) = connect().await;
+    assert_eq!(lobby["track_playing"], false);
+    let send = |body| host_request(app.clone(), None, Some(body));
+    assert_eq!(
+        send(json!({"action": "playback", "playing": true}))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let playing = next_room(&mut stage).await;
+    assert_eq!(playing["track_playing"], true);
+    let (mut late_stage, snapshot) = connect().await;
+    assert_eq!(snapshot["track_playing"], true);
+    assert_eq!(
+        snapshot["track_started_at_ms"],
+        playing["track_started_at_ms"]
+    );
+
+    assert_eq!(
+        send(json!({"action": "playback", "playing": false}))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let paused = next_room(&mut stage).await;
+    assert_eq!(paused["track_playing"], false);
+    assert_eq!(next_room(&mut late_stage).await["track_playing"], false);
+    server.abort();
+}
+
+#[tokio::test]
+async fn host_saves_show_choices_and_birthday_details_across_restart() {
+    use serde_json::json;
+
+    let dir = TempDir::new().unwrap();
+    let join_url = "http://127.0.0.1:8080/join";
+    let app = build_test_app(dir.path(), join_url, None).await;
+    for action in [
+        json!({"action": "show_mode", "show_mode": "birthday_bash"}),
+        json!({"action": "birthday", "name": "Ari", "age": 8}),
+        json!({"action": "show_mode", "show_mode": "rhyme_theater"}),
+        json!({"action": "track", "track": "twinkle_slow"}),
+        json!({"action": "backdrop", "backdrop": "dance_party"}),
+    ] {
+        assert_eq!(
+            host_request(app.clone(), None, Some(action)).await.status(),
+            StatusCode::OK
+        );
+    }
+    drop(app);
+    let restarted = build_test_app(dir.path(), join_url, None).await;
+    let room = json_body(host_request(restarted.clone(), None, None).await).await;
+    assert_eq!(room["show_mode"], "rhyme_theater");
+    assert_eq!(room["track"], "twinkle_slow");
+    assert_eq!(room["backdrop"], "dance_party");
+    assert_eq!(room["birthday_name"], "Ari");
+    assert_eq!(room["birthday_age"], 8);
+    assert_eq!(
+        host_request(
+            restarted.clone(),
+            None,
+            Some(json!({
+                "action": "birthday", "name": "Ari", "age": null
+            }))
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let room = json_body(host_request(restarted, None, None).await).await;
+    assert!(room["birthday_age"].is_null());
+}
+
+async fn next_room<S>(socket: &mut tokio_tungstenite::WebSocketStream<S>) -> serde_json::Value
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let frame = tokio::time::timeout(std::time::Duration::from_secs(3), socket.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    serde_json::from_str::<serde_json::Value>(frame.to_text().unwrap()).unwrap()["room"].clone()
+}
+
+#[tokio::test]
 async fn host_manages_the_stage_and_backstage_roster_live_and_across_restart() {
     use serde_json::json;
 

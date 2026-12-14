@@ -1,11 +1,23 @@
+import { performanceTracks, showModes } from './performanceTrack';
 import { connectRoomSocket } from './roomSocket';
-import { type Character, type RoomState, STAGE_CAPACITY } from './types';
+import {
+  type Character,
+  type RoomState,
+  type ShowMode,
+  STAGE_CAPACITY,
+  type Track,
+} from './types';
 
 type HostAction =
   | { action: 'bring_on_stage'; id: string; replace_id?: string }
   | { action: 'send_backstage' | 'delete'; id: string }
   | { action: 'spotlight'; id: string | null }
   | { action: 'clear_stage' }
+  | { action: 'show_mode'; show_mode: ShowMode }
+  | { action: 'track'; track: Track }
+  | { action: 'backdrop'; backdrop: ShowMode }
+  | { action: 'playback'; playing: boolean }
+  | { action: 'birthday'; name: string; age: number | null }
   | { action: 'overlays'; show_qr: boolean }
   | { action: 'overlays'; show_nameplates: boolean };
 
@@ -33,6 +45,17 @@ export function mountHost(root: HTMLElement): () => void {
       </form>
       <fieldset class="host-controls" hidden>
         <legend class="host-sr-only">Stage controls</legend>
+        <div class="card host-tools">
+          <label>Show Mode <select class="host-mode"></select></label>
+          <label>Track <select class="host-track"></select></label>
+          <label>Backdrop <select class="host-backdrop"></select></label>
+          <button type="button" class="host-play">Play</button>
+        </div>
+        <form class="card host-tools host-birthday" hidden>
+          <label>Birthday Name <input class="host-birthday-name" maxlength="80"></label>
+          <label>Birthday age <input class="host-birthday-age" type="number" min="0" max="255"></label>
+          <button type="submit">Save birthday</button>
+        </form>
         <div class="card host-tools">
           <button type="button" class="host-clear">Clear Stage</button>
           <label><input type="checkbox" class="host-nameplates"> Show nameplates</label>
@@ -66,6 +89,20 @@ export function mountHost(root: HTMLElement): () => void {
   const status = element('.host-status');
   const retry = element<HTMLButtonElement>('.host-retry');
   const controls = element<HTMLFieldSetElement>('.host-controls');
+  const mode = element<HTMLSelectElement>('.host-mode');
+  const track = element<HTMLSelectElement>('.host-track');
+  const backdrop = element<HTMLSelectElement>('.host-backdrop');
+  const play = element<HTMLButtonElement>('.host-play');
+  const birthday = element<HTMLFormElement>('.host-birthday');
+  const birthdayName = element<HTMLInputElement>('.host-birthday-name');
+  const birthdayAge = element<HTMLInputElement>('.host-birthday-age');
+  for (const [id, { title }] of Object.entries(showModes)) {
+    mode.add(new Option(title, id));
+    backdrop.add(new Option(title, id));
+  }
+  let showMode: ShowMode | undefined;
+  let trackPlaying = false;
+  let editingBirthday = false;
   const clear = element<HTMLButtonElement>('.host-clear');
   const nameplates = element<HTMLInputElement>('.host-nameplates');
   const qr = element<HTMLInputElement>('.host-qr');
@@ -119,6 +156,7 @@ export function mountHost(root: HTMLElement): () => void {
       if (controls.hidden) status.textContent = '';
       login.hidden = true;
       controls.hidden = false;
+      renderShow(room);
       renderRoster(room);
     } catch (error) {
       if (id === refreshId) reportError(error);
@@ -144,6 +182,7 @@ export function mountHost(root: HTMLElement): () => void {
         return;
       }
       if (!response.ok) throw new Error(await response.text());
+      if (action.action === 'birthday') editingBirthday = false;
     } catch (error) {
       reportError(error);
       if (action.action === 'delete' && !lifetime.signal.aborted) {
@@ -153,6 +192,27 @@ export function mountHost(root: HTMLElement): () => void {
     } finally {
       if (!controls.hidden) await refresh();
       controls.disabled = false;
+    }
+  }
+
+  function renderShow(room: RoomState) {
+    if (showMode !== room.show_mode) {
+      track.replaceChildren();
+      for (const [id, option] of Object.entries(performanceTracks)) {
+        if (option.mode === room.show_mode)
+          track.add(new Option(option.title, id));
+      }
+      showMode = room.show_mode;
+    }
+    mode.value = room.show_mode;
+    track.value = room.track;
+    backdrop.value = room.backdrop;
+    trackPlaying = room.track_playing;
+    play.textContent = trackPlaying ? 'Pause' : 'Play';
+    birthday.hidden = room.show_mode !== 'birthday_bash';
+    if (!editingBirthday) {
+      birthdayName.value = room.birthday_name;
+      birthdayAge.value = room.birthday_age?.toString() ?? '';
     }
   }
 
@@ -272,6 +332,35 @@ export function mountHost(root: HTMLElement): () => void {
     }
   });
 
+  mode.addEventListener(
+    'change',
+    () =>
+      void mutate({ action: 'show_mode', show_mode: mode.value as ShowMode }),
+  );
+  track.addEventListener(
+    'change',
+    () => void mutate({ action: 'track', track: track.value as Track }),
+  );
+  backdrop.addEventListener(
+    'change',
+    () =>
+      void mutate({ action: 'backdrop', backdrop: backdrop.value as ShowMode }),
+  );
+  play.addEventListener(
+    'click',
+    () => void mutate({ action: 'playback', playing: !trackPlaying }),
+  );
+  birthday.addEventListener('input', () => {
+    editingBirthday = true;
+  });
+  birthday.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void mutate({
+      action: 'birthday',
+      name: birthdayName.value,
+      age: birthdayAge.value === '' ? null : birthdayAge.valueAsNumber,
+    });
+  });
   retry.addEventListener('click', () => {
     if (retryDelete) void mutate(retryDelete);
   });

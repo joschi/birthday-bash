@@ -6,6 +6,7 @@ import {
   GpuLbsDeformer,
   type Rig,
 } from './characterDeformer';
+import type { PerformanceFrame } from './performanceTrack';
 import type { Character } from './types';
 
 export async function loadStageCharacter(
@@ -46,14 +47,29 @@ export async function loadStageCharacter(
       now: number,
       slot: number,
       motion: Partial<Record<MotionName, BvhMotion>>,
-      trackPlaying: boolean,
+      performance: PerformanceFrame | null,
     ) {
       const elapsed = Math.max(0, (now - born) / 1000);
       const pop = enter ? Math.max(0, 1 - elapsed / 0.55) : 0;
+      const phase = performance
+        ? performance.beat * Math.PI * 2
+        : now / 420 + slot * 1.7;
+      const beatBounce = performance
+        ? 0.08 * (1 + Math.cos(phase)) + 0.12 * performance.amplitude
+        : 0;
       if (character.rig_type === 'humanoid') {
         turns.fill(undefined);
-        if (trackPlaying && motion.dance) {
-          motion.dance.addTurns(now / 1000, 1, rig.bones, turns);
+        const clip =
+          performance?.track.motion && motion[performance.track.motion];
+        if (performance && clip) {
+          const beatsPerCycle =
+            performance.track.mode === 'rhyme_theater' ? 8 : 16;
+          clip.addTurns(
+            (performance.beat * clip.duration) / beatsPerCycle,
+            1,
+            rig.bones,
+            turns,
+          );
         } else {
           const time = elapsed + slot * 1.7;
           motion.idle?.addTurns(time, 0.35, rig.bones, turns);
@@ -63,15 +79,15 @@ export async function loadStageCharacter(
           }
         }
         retargetPose(rig.bones, turns, pose);
-        mesh.position.y = pop * pop * 0.7;
+        mesh.position.y = beatBounce + pop * pop * 0.7;
         mesh.scale.y = 1 + pop * 0.15;
       } else {
-        const phase = now / 420 + slot * 1.7;
         const stretch = Math.sin(phase) * 0.065;
         const sway = Math.sin(phase * 0.7) * 0.08 * height;
         pose[1].x = rig.bones[1].position[0] + sway * 0.3;
         pose[2].x = rig.bones[2].position[0] + sway;
-        mesh.position.y = 0.11 * (1 + Math.sin(phase)) + pop * pop * 0.7;
+        const bounce = performance ? beatBounce : 0.11 * (1 + Math.sin(phase));
+        mesh.position.y = bounce + pop * pop * 0.7;
         mesh.scale.set(1 - stretch, 1 + stretch + pop * 0.15, 1);
       }
       deformer.updatePose(pose);

@@ -159,7 +159,7 @@ export function parseBvhMotion(
   };
 }
 
-export type MotionName = 'idle' | 'wave' | 'dance';
+export type MotionName = 'idle' | 'wave' | 'dance' | 'cheer';
 export async function loadBvhMotion(name: MotionName, signal: AbortSignal) {
   const response = await fetch(`/assets/motion/${name}.bvh`, { signal });
   if (!response.ok) throw new Error(`Could not load ${name} motion`);

@@ -10,7 +10,9 @@ use axum::{Json, Router};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 
-use crate::{AppState, RoomState, character, commit_room_change, read_room_state};
+use crate::{
+    AppState, RoomState, ShowMode, Track, character, commit_room_change, read_room_state, unix_ms,
+};
 
 pub(super) struct Sessions {
     token: String,
@@ -129,6 +131,22 @@ enum Action {
         id: Option<String>,
     },
     ClearStage,
+    ShowMode {
+        show_mode: ShowMode,
+    },
+    Track {
+        track: Track,
+    },
+    Backdrop {
+        backdrop: ShowMode,
+    },
+    Birthday {
+        name: String,
+        age: Option<u8>,
+    },
+    Playback {
+        playing: bool,
+    },
     Delete {
         id: String,
     },
@@ -209,6 +227,77 @@ fn apply_action(state: &AppState, action: Action) -> Result<StatusCode, HostErro
                  show_nameplates = COALESCE(?2, show_nameplates) WHERE id = 1",
                 params![show_qr, show_nameplates],
             )
+            .map_err(internal_error)?;
+        }
+        Action::ShowMode { show_mode } => {
+            tx.execute(
+                "UPDATE room_state SET show_mode = ?1, track = NULL, backdrop = NULL,
+                     track_offset_ms = 0,
+                     track_started_at_ms = CASE WHEN track_started_at_ms IS NOT NULL THEN ?2 END
+                 WHERE id = 1 AND show_mode <> ?1",
+                params![show_mode.as_db(), unix_ms()],
+            )
+            .map_err(internal_error)?;
+        }
+        Action::Track { track } => {
+            let mode = track.show_mode();
+            let show_mode: String = tx
+                .query_row("SELECT show_mode FROM room_state WHERE id = 1", [], |row| {
+                    row.get(0)
+                })
+                .map_err(internal_error)?;
+            if mode != ShowMode::from_db(&show_mode) {
+                return Err((
+                    StatusCode::CONFLICT,
+                    "Select a track for the active Show Mode.",
+                ));
+            }
+            tx.execute(
+                "UPDATE room_state SET track = ?1, track_offset_ms = 0,
+                     track_started_at_ms = CASE WHEN track_started_at_ms IS NOT NULL THEN ?2 END
+                 WHERE id = 1 AND COALESCE(track, ?3) <> ?1",
+                params![track.as_db(), unix_ms(), mode.default_track().as_db()],
+            )
+            .map_err(internal_error)?;
+        }
+        Action::Backdrop { backdrop } => {
+            tx.execute(
+                "UPDATE room_state SET backdrop = ?1 WHERE id = 1",
+                [backdrop.as_db()],
+            )
+            .map_err(internal_error)?;
+        }
+        Action::Birthday { name, age } => {
+            let name = name.trim();
+            if name.chars().count() > 80 {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    "Use 80 characters or fewer for the Birthday Name.",
+                ));
+            }
+            tx.execute(
+                "UPDATE settings SET birthday_name = ?1, birthday_age = ?2 WHERE id = 1",
+                params![name, age],
+            )
+            .map_err(internal_error)?;
+        }
+        Action::Playback { playing } => {
+            let now = unix_ms();
+            if playing {
+                tx.execute(
+                    "UPDATE room_state SET track_started_at_ms = ?1
+                     WHERE id = 1 AND track_started_at_ms IS NULL",
+                    [now],
+                )
+            } else {
+                tx.execute(
+                    "UPDATE room_state SET track_offset_ms =
+                         track_offset_ms + MAX(0, ?1 - track_started_at_ms),
+                         track_started_at_ms = NULL
+                     WHERE id = 1 AND track_started_at_ms IS NOT NULL",
+                    [now],
+                )
+            }
             .map_err(internal_error)?;
         }
         Action::ClearStage => {
