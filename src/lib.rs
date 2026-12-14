@@ -117,7 +117,7 @@ pub async fn build_app_with_assets(
     std::fs::create_dir_all(&characters_dir)?;
     let previews_dir = config.data_dir.join("previews");
     std::fs::create_dir_all(&previews_dir)?;
-    if let Err(err) = character::purge_deleted_assets(&conn, &characters_dir) {
+    if let Err(err) = character::purge_deleted_assets(&conn, &characters_dir, None) {
         tracing::warn!(%err, "Could not remove deleted Character assets");
     }
     if let Err(err) = discard_stale_assets(&conn, &previews_dir, &characters_dir) {
@@ -196,7 +196,7 @@ pub fn resolve_startup_pin(no_pin: bool) -> Option<String> {
 }
 
 fn init_db(db_path: &Path) -> Result<Connection> {
-    let conn = Connection::open(db_path)?;
+    let mut conn = Connection::open(db_path)?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS room_state (
             id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -217,9 +217,6 @@ fn init_db(db_path: &Path) -> Result<Connection> {
             slot INTEGER UNIQUE CHECK (slot BETWEEN 0 AND 9),
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        );
-        CREATE TABLE IF NOT EXISTS deleted_character_assets (
-            asset_id TEXT PRIMARY KEY NOT NULL
         );
         CREATE TABLE IF NOT EXISTS preview_commits (
             submission TEXT PRIMARY KEY NOT NULL,
@@ -250,6 +247,7 @@ fn init_db(db_path: &Path) -> Result<Connection> {
             [],
         )?;
     }
+    character::init_assets(&mut conn)?;
     Ok(conn)
 }
 
@@ -281,33 +279,42 @@ fn discard_stale_assets(conn: &Connection, previews: &Path, characters: &Path) -
                     "DELETE FROM preview_commits WHERE substr(submission, 1, 32) = ?1",
                     [id],
                 )?;
+            } else {
+                conn.execute("DELETE FROM character_assets WHERE asset_id = ?1", [id])?;
             }
         }
     }
     Ok(())
 }
 
+fn commit_room_change(state: &AppState, tx: rusqlite::Transaction<'_>) -> Result<()> {
+    let room = read_room_state(&tx, &state.config)?;
+    let event = serde_json::to_string(&ServerEvent::RoomState { room })?;
+    tx.commit()?;
+    let _ = state.tx.send(event);
+    Ok(())
+}
+
 fn read_room_state(conn: &Connection, config: &AppConfig) -> Result<RoomState> {
-    let (show_mode, show_qr, show_nameplates, spotlight_character_id): (_, i64, i64, _) = conn
-        .query_row(
-            "SELECT show_mode, show_qr, show_nameplates, spotlight_character_id
+    let (show_mode, show_qr, show_nameplates, spotlight_character_id) = conn.query_row(
+        "SELECT show_mode, show_qr, show_nameplates, spotlight_character_id
              FROM room_state WHERE id = 1",
-            [],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                ))
-            },
-        )?;
+        [],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, bool>(1)?,
+                row.get::<_, bool>(2)?,
+                row.get(3)?,
+            ))
+        },
+    )?;
 
     let characters = character::read_stage(conn)?;
     Ok(RoomState {
         show_mode: ShowMode::from_db(&show_mode),
-        show_qr: show_qr != 0,
-        show_nameplates: show_nameplates != 0,
+        show_qr,
+        show_nameplates,
         spotlight_character_id,
         join_url: config.join_url.clone(),
         pin_required: config.host_pin.is_some(),

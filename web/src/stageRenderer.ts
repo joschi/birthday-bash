@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { type BvhMotion, loadBvhMotion, type MotionName } from './bvhMotion';
 import { loadStageCharacter, type StageCharacter } from './stageCharacter';
-import type { Character } from './types';
+import type { Character, RoomState } from './types';
 
 interface StageEntry {
   character: Character;
@@ -11,12 +11,7 @@ interface StageEntry {
 }
 
 export interface StageRendererHandle {
-  setCharacters: (
-    characters: Character[],
-    showNameplates: boolean,
-    trackPlaying?: boolean,
-    spotlightId?: string | null,
-  ) => void;
+  setRoom: (room: RoomState) => void;
   dispose: () => void;
 }
 
@@ -131,11 +126,12 @@ export function createStageRenderer(
   rafId = window.requestAnimationFrame(animate);
 
   return {
-    setCharacters(characters, nameplates, playing = false, selectedId = null) {
-      spotlightId = selectedId;
+    setRoom(room) {
+      const { characters } = room;
+      spotlightId = room.spotlight_character_id;
       spotlight.hidden = true;
-      showNameplates = nameplates;
-      trackPlaying = playing;
+      showNameplates = room.show_nameplates;
+      trackPlaying = room.track_playing ?? false;
       if (characters.some(({ rig_type }) => rig_type === 'humanoid')) {
         requestMotion('idle');
         requestMotion('wave');

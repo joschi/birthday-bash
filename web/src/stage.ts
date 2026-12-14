@@ -1,5 +1,6 @@
 import { connectRoomSocket } from './roomSocket';
 import { createStageRenderer } from './stageRenderer';
+import { STAGE_CAPACITY } from './types';
 
 function requireElement<T extends Element>(
   root: ParentNode,
@@ -20,7 +21,7 @@ export function mountStage(root: HTMLElement): () => void {
       <div class="stage-hud" data-testid="stage-hud">
         <span data-testid="ws-status">Connecting…</span>
         <span>•</span>
-        <span data-testid="stage-count">0/10 on Stage</span>
+        <span data-testid="stage-count">0/${STAGE_CAPACITY} on Stage</span>
       </div>
       <div class="stage-qr" data-testid="stage-qr" hidden>
         <img src="/api/qr.svg" alt="QR code to join Birthday Bash" />
@@ -85,13 +86,8 @@ export function mountStage(root: HTMLElement): () => void {
       wsStatusEl.textContent = status;
     },
     (room) => {
-      stageRenderer.setCharacters(
-        room.characters,
-        room.show_nameplates,
-        room.track_playing,
-        room.spotlight_character_id,
-      );
-      stageCountEl.textContent = `${room.active_stage_count}/10 on Stage`;
+      stageRenderer.setRoom(room);
+      stageCountEl.textContent = `${room.active_stage_count}/${STAGE_CAPACITY} on Stage`;
       qrUrlEl.textContent = room.join_url;
       qrBoxEl.hidden = !room.show_qr;
     },

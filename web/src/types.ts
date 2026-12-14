@@ -1,3 +1,5 @@
+export const STAGE_CAPACITY = 10;
+
 export type ShowMode = 'dance_party' | 'birthday_bash' | 'rhyme_theater';
 
 export interface Character {

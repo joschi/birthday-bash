@@ -1,5 +1,5 @@
 import { connectRoomSocket } from './roomSocket';
-import type { Character, RoomState } from './types';
+import { type Character, type RoomState, STAGE_CAPACITY } from './types';
 
 type HostAction =
   | { action: 'bring_on_stage'; id: string; replace_id?: string }
@@ -24,6 +24,7 @@ export function mountHost(root: HTMLElement): () => void {
     <main class="panel-shell host-shell">
       <h1>Host Console</h1>
       <p class="host-status" role="status">Connecting…</p>
+      <button type="button" class="host-retry" hidden>Retry deletion</button>
       <form class="card host-login" hidden>
         <label for="host-pin">Host PIN</label>
         <input id="host-pin" name="pin" type="password" inputmode="numeric"
@@ -63,6 +64,7 @@ export function mountHost(root: HTMLElement): () => void {
   const pin = element<HTMLInputElement>('#host-pin');
   const unlock = element<HTMLButtonElement>('.host-login button');
   const status = element('.host-status');
+  const retry = element<HTMLButtonElement>('.host-retry');
   const controls = element<HTMLFieldSetElement>('.host-controls');
   const clear = element<HTMLButtonElement>('.host-clear');
   const nameplates = element<HTMLInputElement>('.host-nameplates');
@@ -75,6 +77,7 @@ export function mountHost(root: HTMLElement): () => void {
   let token = sessionStorage.getItem(tokenKey);
   let refreshId = 0;
   let rosterKey = '';
+  let retryDelete: HostAction | null = null;
 
   function request(path: string, body?: Login | HostAction): Promise<Response> {
     const headers = new Headers();
@@ -95,6 +98,7 @@ export function mountHost(root: HTMLElement): () => void {
     controls.hidden = true;
     if (login.hidden) {
       status.textContent = '';
+      retry.hidden = true;
       login.hidden = false;
       pin.focus();
     }
@@ -130,6 +134,8 @@ export function mountHost(root: HTMLElement): () => void {
 
   async function mutate(action: HostAction) {
     controls.disabled = true;
+    retry.hidden = true;
+    retryDelete = null;
     status.textContent = '';
     try {
       const response = await request('/api/host', action);
@@ -140,6 +146,10 @@ export function mountHost(root: HTMLElement): () => void {
       if (!response.ok) throw new Error(await response.text());
     } catch (error) {
       reportError(error);
+      if (action.action === 'delete' && !lifetime.signal.aborted) {
+        retryDelete = action;
+        retry.hidden = false;
+      }
     } finally {
       if (!controls.hidden) await refresh();
       controls.disabled = false;
@@ -155,7 +165,7 @@ export function mountHost(root: HTMLElement): () => void {
 
     const active = room.characters.filter(({ slot }) => slot !== null);
     const backstage = room.characters.filter(({ slot }) => slot === null);
-    stageCount.textContent = `${active.length}/10 slots in use`;
+    stageCount.textContent = `${active.length}/${STAGE_CAPACITY} slots in use`;
     backstageCount.textContent = backstage.length
       ? `${backstage.length} waiting`
       : 'No Characters waiting';
@@ -212,7 +222,7 @@ export function mountHost(root: HTMLElement): () => void {
             replace_id: replacement.value || undefined,
           }),
       );
-      if (active.length === 10) {
+      if (active.length === STAGE_CAPACITY) {
         const label = document.createElement('label');
         label.textContent = 'Replace on Stage';
         replacement.append(new Option('Select a Character', ''));
@@ -262,6 +272,9 @@ export function mountHost(root: HTMLElement): () => void {
     }
   });
 
+  retry.addEventListener('click', () => {
+    if (retryDelete) void mutate(retryDelete);
+  });
   clear.addEventListener('click', () => void mutate({ action: 'clear_stage' }));
   nameplates.addEventListener(
     'change',

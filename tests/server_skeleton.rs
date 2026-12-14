@@ -926,6 +926,20 @@ async fn host_manages_the_stage_and_backstage_roster_live_and_across_restart() {
     assert_eq!(stage["characters"][2]["slot"], 2);
 
     assert_eq!(
+        action(json!({"action": "bring_on_stage", "id": incoming["id"], "replace_id": characters[3]["id"]}))
+            .await.status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        action(
+            json!({"action": "bring_on_stage", "id": incoming["id"], "replace_id": outgoing["id"]})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+
+    assert_eq!(
         action(json!({"action": "spotlight", "id": incoming["id"]}))
             .await
             .status(),
@@ -964,6 +978,18 @@ async fn host_manages_the_stage_and_backstage_roster_live_and_across_restart() {
         StatusCode::OK
     );
     assert_eq!(room().await["characters"], json!([]));
+    let replay = post_json(
+        app.clone(),
+        &commit_path,
+        json!({
+            "revision": preview["revision"],
+            "submission": format!("{:032x}", 2),
+            "name": "Character 2",
+        }),
+    )
+    .await;
+    assert_eq!(replay.status(), StatusCode::CREATED);
+    assert_eq!(json_body(replay).await["slot"], json!(null));
     let response = post_json(
         app.clone(),
         &commit_path,
@@ -1025,4 +1051,90 @@ async fn host_manages_the_stage_and_backstage_roster_live_and_across_restart() {
             .iter()
             .all(|character| character["slot"].is_null() && character["id"] != incoming["id"])
     );
+}
+
+#[tokio::test]
+async fn host_delete_removes_superseded_assets_after_the_preview_expires() {
+    use serde_json::json;
+
+    let dir = TempDir::new().unwrap();
+    let join_url = "http://127.0.0.1:8080/join";
+    let app = build_test_app(dir.path(), join_url, None).await;
+    let response = upload_drawing_to(app.clone(), "/api/previews", &shadowed_paper(true)).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let preview = json_body(response).await;
+    let draft_id = preview["id"].as_str().unwrap();
+    let commit_path = format!("/api/previews/{draft_id}/commit");
+    let mut assets = Vec::new();
+    let mut target = json!(null);
+    for index in 0..3 {
+        let response = post_json(
+            app.clone(),
+            &commit_path,
+            json!({
+                "revision": preview["revision"],
+                "submission": format!("{index:032x}"),
+                "name": "Dancing Cake",
+                "target": target,
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let saved = json_body(response).await;
+        target = json!({"id": saved["id"], "edit_key": saved["edit_key"]});
+        assets.push(saved["texture_url"].as_str().unwrap().to_owned());
+    }
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(25 * 60 * 60);
+    std::fs::File::open(dir.path().join("previews").join(draft_id))
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(old))
+        .unwrap();
+    drop(app);
+    let app = build_test_app(dir.path(), join_url, None).await;
+    assert_eq!(
+        host_request(
+            app.clone(),
+            None,
+            Some(json!({"action": "delete", "id": target["id"]}))
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    for asset in assets {
+        let path = dir.path().join(asset.trim_start_matches('/'));
+        assert!(
+            !path.parent().unwrap().exists(),
+            "{asset} remains after deletion"
+        );
+    }
+}
+
+#[tokio::test]
+async fn host_can_retry_when_character_files_could_not_be_removed() {
+    use serde_json::json;
+
+    let dir = TempDir::new().unwrap();
+    let app = build_test_app(dir.path(), "http://127.0.0.1:8080/join", None).await;
+    let response = upload_drawing(app.clone(), &shadowed_paper(true)).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let character = json_body(response).await;
+    let texture = character["texture_url"].as_str().unwrap();
+    let directory = dir.path().join(texture.trim_start_matches('/'));
+    let directory = directory.parent().unwrap();
+    let backup = dir.path().join("backup");
+    std::fs::rename(directory, &backup).unwrap();
+    std::fs::write(directory, b"file in place of the Character directory").unwrap();
+
+    let delete = json!({"action": "delete", "id": character["id"]});
+    let response = host_request(app.clone(), None, Some(delete.clone())).await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let roster = json_body(host_request(app.clone(), None, None).await).await;
+    assert_eq!(roster["characters"], json!([]));
+
+    std::fs::remove_file(directory).unwrap();
+    std::fs::rename(backup, directory).unwrap();
+    let response = host_request(app, None, Some(delete)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(!directory.exists());
 }

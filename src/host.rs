@@ -10,18 +10,26 @@ use axum::{Json, Router};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 
-use crate::{AppState, RoomState, ServerEvent, character, read_room_state};
+use crate::{AppState, RoomState, character, commit_room_change, read_room_state};
 
 pub(super) struct Sessions {
     token: String,
-    failures: Mutex<(Instant, usize)>,
+    failures: Mutex<PinFailures>,
+}
+
+struct PinFailures {
+    window_start: Instant,
+    count: usize,
 }
 
 impl Sessions {
     pub(super) fn new() -> Self {
         Self {
             token: character::random_id(),
-            failures: Mutex::new((Instant::now(), 0)),
+            failures: Mutex::new(PinFailures {
+                window_start: Instant::now(),
+                count: 0,
+            }),
         }
     }
 }
@@ -50,7 +58,12 @@ async fn authorize(
     {
         return Err((StatusCode::UNAUTHORIZED, "Enter the Host PIN."));
     }
-    Ok(next.run(request).await)
+    let mut response = next.run(request).await;
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
+    Ok(response)
 }
 
 #[derive(Deserialize)]
@@ -74,17 +87,18 @@ async fn login(
             .failures
             .lock()
             .map_err(internal_error)?;
-        if failures.0.elapsed() >= Duration::from_secs(10) {
-            *failures = (Instant::now(), 0);
+        if failures.window_start.elapsed() >= Duration::from_secs(10) {
+            failures.window_start = Instant::now();
+            failures.count = 0;
         }
-        if failures.1 >= 5 {
+        if failures.count >= 5 {
             return Err((
                 StatusCode::TOO_MANY_REQUESTS,
                 "Wait 10 seconds and try again.",
             ));
         }
         if login.pin != *pin {
-            failures.1 += 1;
+            failures.count += 1;
             return Err((StatusCode::UNAUTHORIZED, "Incorrect Host PIN."));
         }
     }
@@ -142,10 +156,15 @@ async fn mutate(
 fn apply_action(state: &AppState, action: Action) -> Result<StatusCode, HostError> {
     let mut conn = state.db.lock().map_err(internal_error)?;
     let tx = conn.transaction().map_err(internal_error)?;
-    let deleting = matches!(action, Action::Delete { .. });
+    let mut deleted_id = None;
     match action {
         Action::BringOnStage { id, replace_id } => {
             if slot(&tx, &id)?.is_some() {
+                if let Some(replace_id) = replace_id
+                    && slot(&tx, &replace_id)?.is_some()
+                {
+                    return Err(STAGE_CHANGED);
+                }
                 return Ok(StatusCode::OK);
             }
             let target = if let Some(replace_id) = replace_id {
@@ -176,9 +195,10 @@ fn apply_action(state: &AppState, action: Action) -> Result<StatusCode, HostErro
             .map_err(internal_error)?;
         }
         Action::Delete { id } => {
-            if !character::queue_delete(&tx, &id).map_err(internal_error)? {
+            if !character::delete_record(&tx, &id).map_err(internal_error)? {
                 return Err(MISSING);
             }
+            deleted_id = Some(id);
         }
         Action::Overlays {
             show_qr,
@@ -207,13 +227,14 @@ fn apply_action(state: &AppState, action: Action) -> Result<StatusCode, HostErro
         [],
     )
     .map_err(internal_error)?;
-    let room = read_room_state(&tx, &state.config).map_err(internal_error)?;
-    let event = serde_json::to_string(&ServerEvent::RoomState { room }).map_err(internal_error)?;
-    tx.commit().map_err(internal_error)?;
-    let _ = state.tx.send(event);
-    if deleting {
-        character::purge_deleted_assets(&conn, &state.config.data_dir.join("characters"))
-            .map_err(internal_error)?;
+    commit_room_change(state, tx).map_err(internal_error)?;
+    if let Some(id) = deleted_id {
+        character::purge_deleted_assets(
+            &conn,
+            &state.config.data_dir.join("characters"),
+            Some(&id),
+        )
+        .map_err(internal_error)?;
     }
     Ok(StatusCode::OK)
 }

@@ -13,7 +13,7 @@ use tokio::sync::OwnedSemaphorePermit;
 
 use crate::drawing::{self, PreviewOptions, ProcessedDrawing};
 use crate::rig::RigKind;
-use crate::{AppState, ServerEvent, read_room_state};
+use crate::{AppState, commit_room_change};
 
 const RETRY: &str =
     "Try again. Put the Drawing on light paper, use dark lines, and take a clear picture.";
@@ -21,6 +21,7 @@ pub(super) const DRAWING_JPEG: &str = "drawing.jpg";
 pub(super) const DRAWING_PNG: &str = "drawing.png";
 pub(super) const TEXTURE_FILE: &str = "cutout.png";
 pub(super) const RIG_FILE: &str = "rig.json";
+const ASSET_URL_PREFIX: &str = "/characters/";
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Character {
@@ -43,9 +44,9 @@ impl Character {
         asset_id: &str,
     ) -> Self {
         Self {
-            drawing_url: format!("/characters/{asset_id}/{drawing_file}"),
-            texture_url: format!("/characters/{asset_id}/{TEXTURE_FILE}"),
-            rig_url: format!("/characters/{asset_id}/{RIG_FILE}"),
+            drawing_url: format!("{ASSET_URL_PREFIX}{asset_id}/{drawing_file}"),
+            texture_url: format!("{ASSET_URL_PREFIX}{asset_id}/{TEXTURE_FILE}"),
+            rig_url: format!("{ASSET_URL_PREFIX}{asset_id}/{RIG_FILE}"),
             id,
             name,
             rig_type,
@@ -275,12 +276,19 @@ fn register(
             .optional()
             .map_err(internal_error)?
     {
-        if saved == "null" {
-            return Err(UNAVAILABLE);
-        }
-        return Ok(Registration::Replayed(
-            serde_json::from_str(&saved).map_err(internal_error)?,
-        ));
+        let mut saved = serde_json::from_str::<Option<SavedCharacter>>(&saved)
+            .map_err(internal_error)?
+            .ok_or(UNAVAILABLE)?;
+        saved.character.slot = tx
+            .query_row(
+                "SELECT slot FROM characters WHERE id = ?1",
+                [&saved.character.id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(internal_error)?
+            .ok_or(UNAVAILABLE)?;
+        return Ok(Registration::Replayed(saved));
     }
     let (id, slot, edit_key) = if let Some(target) = target {
         let slot = tx
@@ -310,6 +318,7 @@ fn register(
         .map_err(internal_error)?;
         (asset_id.to_owned(), slot, edit_key)
     };
+    track_assets(&tx, &id, asset_id).map_err(internal_error)?;
     let saved = SavedCharacter {
         character: Character::new(id, name, rig_type.to_owned(), slot, drawing_file, asset_id),
         edit_key,
@@ -324,10 +333,7 @@ fn register(
         )
         .map_err(internal_error)?;
     }
-    let room = read_room_state(&tx, &state.config).map_err(internal_error)?;
-    let event = serde_json::to_string(&ServerEvent::RoomState { room }).map_err(internal_error)?;
-    tx.commit().map_err(internal_error)?;
-    let _ = state.tx.send(event);
+    commit_room_change(state, tx).map_err(internal_error)?;
     Ok(Registration::Published(saved))
 }
 
@@ -345,26 +351,84 @@ pub(super) fn free_slot(conn: &Connection) -> Result<Option<u8>> {
         .map(|slot| slot as u8))
 }
 
-pub(super) fn queue_delete(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
-    conn.execute(
-        "INSERT OR IGNORE INTO deleted_character_assets (asset_id)
-         SELECT id FROM characters WHERE id = ?1
-         UNION SELECT COALESCE(asset_id, id) FROM characters WHERE id = ?1
-         UNION SELECT substr(json_extract(response, '$.texture_url'), 13, 32)
-         FROM preview_commits WHERE json_extract(response, '$.id') = ?1",
-        [id],
+pub(super) fn init_assets(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let exists: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'character_assets')",
+        [],
+        |row| row.get(0),
     )?;
+    if exists {
+        return Ok(());
+    }
+
+    tx.execute_batch(
+        "CREATE TABLE character_assets (
+            asset_id TEXT PRIMARY KEY NOT NULL,
+            character_id TEXT NOT NULL
+        );
+        CREATE INDEX character_assets_owner ON character_assets (character_id);
+        INSERT INTO character_assets (asset_id, character_id)
+        SELECT id, id FROM characters
+        UNION SELECT COALESCE(asset_id, id), id FROM characters;",
+    )?;
+    {
+        let mut statement = tx.prepare(
+            "SELECT response FROM preview_commits
+             WHERE json_extract(response, '$.id') IN (SELECT id FROM characters)",
+        )?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            let saved: SavedCharacter = serde_json::from_str(&row.get::<_, String>(0)?)?;
+            let texture_url = saved.character.texture_url;
+            if let Some((id, _)) = texture_url
+                .strip_prefix(ASSET_URL_PREFIX)
+                .and_then(|path| path.split_once('/'))
+                && is_asset_id(id)
+            {
+                track_assets(&tx, &saved.character.id, id)?;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+fn track_assets(conn: &Connection, character_id: &str, asset_id: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO character_assets (asset_id, character_id) VALUES (?1, ?2)",
+        params![asset_id, character_id],
+    )?;
+    Ok(())
+}
+
+pub(super) fn delete_record(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
+    if conn.execute("DELETE FROM characters WHERE id = ?1", [id])? == 0 {
+        return conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM character_assets WHERE character_id = ?1)",
+            [id],
+            |row| row.get(0),
+        );
+    }
     conn.execute(
         "UPDATE preview_commits SET response = 'null' WHERE json_extract(response, '$.id') = ?1",
         [id],
     )?;
-    Ok(conn.execute("DELETE FROM characters WHERE id = ?1", [id])? != 0)
+    Ok(true)
 }
 
-pub(super) fn purge_deleted_assets(conn: &Connection, characters_dir: &Path) -> Result<()> {
+pub(super) fn purge_deleted_assets(
+    conn: &Connection,
+    characters_dir: &Path,
+    character_id: Option<&str>,
+) -> Result<()> {
     let ids = conn
-        .prepare("SELECT asset_id FROM deleted_character_assets")?
-        .query_map([], |row| row.get::<_, String>(0))?
+        .prepare(
+            "SELECT asset_id FROM character_assets AS asset
+             WHERE (?1 IS NULL OR asset.character_id = ?1)
+             AND NOT EXISTS (SELECT 1 FROM characters WHERE id = asset.character_id)",
+        )?
+        .query_map([character_id], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut result = Ok(());
     for id in ids {
@@ -375,10 +439,7 @@ pub(super) fn purge_deleted_assets(conn: &Connection, characters_dir: &Path) -> 
             result = Err(error.into());
             continue;
         }
-        conn.execute(
-            "DELETE FROM deleted_character_assets WHERE asset_id = ?1",
-            [id],
-        )?;
+        conn.execute("DELETE FROM character_assets WHERE asset_id = ?1", [id])?;
     }
     result
 }
