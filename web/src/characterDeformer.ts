@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import type { JointPose } from './bvhMotion';
+
+export interface JointPose {
+  x: number;
+  y: number;
+  angle: number;
+}
 
 export interface RigBone {
   name: string;
@@ -17,6 +22,10 @@ export interface Rig {
   };
 }
 
+export function createRestPose(bones: readonly RigBone[]): JointPose[] {
+  return bones.map(({ position: [x, y] }) => ({ x, y: -y, angle: 0 }));
+}
+
 export interface CharacterDeformer {
   init(rig: Rig, texture: THREE.Texture): THREE.Object3D;
   updatePose(pose: readonly JointPose[]): void;
@@ -31,7 +40,7 @@ export class GpuLbsDeformer implements CharacterDeformer {
   private rig?: Rig;
   private height = 1;
   private center = 0;
-  private base = 0;
+  private textureBottom = 0;
 
   init(rig: Rig, texture: THREE.Texture) {
     if (this.mesh)
@@ -39,7 +48,7 @@ export class GpuLbsDeformer implements CharacterDeformer {
     const { width, height } = texture.image;
     this.height = height - 2;
     this.center = width / 2;
-    this.base = height - 1;
+    this.textureBottom = height - 1;
     this.rig = rig;
 
     const bones = rig.bones.map(({ name }) => {
@@ -58,9 +67,7 @@ export class GpuLbsDeformer implements CharacterDeformer {
     rig.bones.forEach(({ parent }, index) => {
       (parent === null ? mesh : bones[parent]).add(bones[index]);
     });
-    this.updatePose(
-      rig.bones.map(({ position: [x, y] }) => ({ x, y: -y, angle: 0 })),
-    );
+    this.updatePose(createRestPose(rig.bones));
     mesh.bind(mesh.skeleton);
     mesh.frustumCulled = false;
 
@@ -70,7 +77,6 @@ export class GpuLbsDeformer implements CharacterDeformer {
     const weights: number[] = [];
     const indices: number[] = [];
     const byLayer = new Map<number, Map<number, number>>();
-    const [, base] = rig.bones[0].position;
     for (const [face, [a, b, c]] of rig.mesh.triangles.entries()) {
       const layer = rig.mesh.layers?.[face] ?? 0;
       let layerVertices = byLayer.get(layer);
@@ -85,10 +91,10 @@ export class GpuLbsDeformer implements CharacterDeformer {
           index = positions.length / 3;
           layerVertices.set(vertex, index);
           const [x, y] = rig.mesh.vertices[vertex];
-          const skin = rig.mesh.skin?.[vertex] ?? wobbleSkin(rig, base, y);
+          const skin = rig.mesh.skin?.[vertex] ?? wobbleSkin(rig, y);
           positions.push(
             (x - this.center) / this.height,
-            (this.base - y) / this.height,
+            (this.textureBottom - y) / this.height,
             layer * 0.001,
           );
           uv.push(x / width, 1 - y / height);
@@ -124,18 +130,18 @@ export class GpuLbsDeformer implements CharacterDeformer {
       if (parent === null) {
         bone.position.set(
           (x - this.center) / this.height,
-          (y + this.base) / this.height,
+          (y + this.textureBottom) / this.height,
           0,
         );
         bone.rotation.z = angle;
       } else {
-        const base = pose[parent];
-        const dx = (x - base.x) / this.height;
-        const dy = (y - base.y) / this.height;
-        const cos = Math.cos(base.angle);
-        const sin = Math.sin(base.angle);
+        const parentPose = pose[parent];
+        const dx = (x - parentPose.x) / this.height;
+        const dy = (y - parentPose.y) / this.height;
+        const cos = Math.cos(parentPose.angle);
+        const sin = Math.sin(parentPose.angle);
         bone.position.set(dx * cos + dy * sin, dy * cos - dx * sin, 0);
-        bone.rotation.z = angle - base.angle;
+        bone.rotation.z = angle - parentPose.angle;
       }
     });
   }
@@ -153,10 +159,11 @@ export class GpuLbsDeformer implements CharacterDeformer {
   }
 }
 
-function wobbleSkin(rig: Rig, base: number, y: number) {
-  const height = base - y;
-  const torso = base - rig.bones[1].position[1];
-  const head = base - rig.bones[2].position[1];
+function wobbleSkin(rig: Rig, y: number) {
+  const rootY = rig.bones[0].position[1];
+  const height = rootY - y;
+  const torso = rootY - rig.bones[1].position[1];
+  const head = rootY - rig.bones[2].position[1];
   const lower = height < torso ? 0 : 1;
   const [low, high] = lower === 0 ? [0, torso] : [torso, head];
   const weight = THREE.MathUtils.clamp((height - low) / (high - low), 0, 1);

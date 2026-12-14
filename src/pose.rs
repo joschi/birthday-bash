@@ -12,6 +12,28 @@ const MIN_DETECTION_CONFIDENCE: f32 = 0.55;
 const MIN_KEYPOINT_CONFIDENCE: f32 = 0.35;
 const MIN_VISIBLE_KEYPOINTS: usize = 8;
 
+// These indices follow COCO keypoint order.
+#[derive(Clone, Copy)]
+pub(super) enum Joint {
+    Nose,
+    LeftEye,
+    RightEye,
+    LeftEar,
+    RightEar,
+    LeftShoulder,
+    RightShoulder,
+    LeftElbow,
+    RightElbow,
+    LeftWrist,
+    RightWrist,
+    LeftHip,
+    RightHip,
+    LeftKnee,
+    RightKnee,
+    LeftAnkle,
+    RightAnkle,
+}
+
 /// Detection boundary for a normalized RGB Drawing.
 pub trait PoseDetector: Send + Sync {
     fn detect(&self, drawing: &RgbImage) -> Result<Option<PoseDetection>>;
@@ -38,11 +60,21 @@ impl PoseDetection {
     }
 
     pub(super) fn has_confident_keypoints_in(&self, includes: impl Fn(&Keypoint) -> bool) -> bool {
-        self.keypoints
-            .iter()
-            .filter(|point| point.confidence >= MIN_KEYPOINT_CONFIDENCE && includes(point))
-            .count()
-            >= MIN_VISIBLE_KEYPOINTS
+        use Joint::*;
+
+        let visible = self
+            .keypoints
+            .map(|point| point.confidence >= MIN_KEYPOINT_CONFIDENCE && includes(&point));
+        let limbs = [
+            [LeftElbow, LeftWrist],
+            [RightElbow, RightWrist],
+            [LeftKnee, LeftAnkle],
+            [RightKnee, RightAnkle],
+        ];
+        visible.iter().filter(|&&value| value).count() >= MIN_VISIBLE_KEYPOINTS
+            && limbs
+                .iter()
+                .all(|limb| limb.iter().any(|&joint| visible[joint as usize]))
     }
 }
 

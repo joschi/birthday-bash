@@ -4,6 +4,7 @@ use image::RgbaImage;
 use serde::Serialize;
 use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
 
+use crate::pose::Joint::{self, *};
 use crate::{Keypoint, PoseDetection};
 
 #[derive(Serialize)]
@@ -37,24 +38,24 @@ struct VertexSkin {
 }
 
 // Use COCO joint indices so the Drawing and its Rig use the same order.
-const JOINTS: [(&str, Option<usize>); 17] = [
-    ("nose", Some(5)),
-    ("left_eye", Some(0)),
-    ("right_eye", Some(0)),
-    ("left_ear", Some(1)),
-    ("right_ear", Some(2)),
-    ("left_shoulder", Some(11)),
-    ("right_shoulder", Some(12)),
-    ("left_elbow", Some(5)),
-    ("right_elbow", Some(6)),
-    ("left_wrist", Some(7)),
-    ("right_wrist", Some(8)),
+const JOINTS: [(&str, Option<Joint>); 17] = [
+    ("nose", Some(LeftShoulder)),
+    ("left_eye", Some(Nose)),
+    ("right_eye", Some(Nose)),
+    ("left_ear", Some(LeftEye)),
+    ("right_ear", Some(RightEye)),
+    ("left_shoulder", Some(LeftHip)),
+    ("right_shoulder", Some(RightHip)),
+    ("left_elbow", Some(LeftShoulder)),
+    ("right_elbow", Some(RightShoulder)),
+    ("left_wrist", Some(LeftElbow)),
+    ("right_wrist", Some(RightElbow)),
     ("left_hip", None),
-    ("right_hip", Some(11)),
-    ("left_knee", Some(11)),
-    ("right_knee", Some(12)),
-    ("left_ankle", Some(13)),
-    ("right_ankle", Some(14)),
+    ("right_hip", Some(LeftHip)),
+    ("left_knee", Some(LeftHip)),
+    ("right_knee", Some(RightHip)),
+    ("left_ankle", Some(LeftKnee)),
+    ("right_ankle", Some(RightKnee)),
 ];
 
 impl Rig {
@@ -83,7 +84,7 @@ impl Rig {
                     .zip(joints)
                     .map(|((name, parent), position)| Bone {
                         name,
-                        parent,
+                        parent: parent.map(|joint| joint as usize),
                         position,
                     })
                     .collect();
@@ -117,48 +118,81 @@ impl Rig {
     }
 }
 
+// List the depth layers from back to front.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Layer {
+    RightArm,
+    RightLeg,
+    Torso,
+    Head,
+    LeftLeg,
+    LeftArm,
+}
+
 #[derive(Clone, Copy)]
 struct Segment {
     start: usize,
     end: usize,
     skin: [usize; 2],
-    layer: u8,
+    layer: Layer,
 }
 
-// Use only the joints of the nearest body part for each vertex.
-const fn segment(start: usize, end: usize, skin: [usize; 2], layer: u8) -> Segment {
+const fn segment(start: Joint, end: Joint, skin: [Joint; 2], layer: Layer) -> Segment {
     Segment {
-        start,
-        end,
-        skin,
+        start: start as usize,
+        end: end as usize,
+        skin: [skin[0] as usize, skin[1] as usize],
         layer,
     }
 }
 
-// List the depth layers from back to front.
-const SEGMENTS: [Segment; 17] = [
-    segment(6, 8, [8, 8], 0),
-    segment(8, 10, [8, 10], 0),
-    segment(12, 14, [14, 14], 1),
-    segment(14, 16, [14, 16], 1),
-    segment(11, 12, [5, 6], 2),
-    segment(11, 5, [5, 5], 2),
-    segment(12, 6, [6, 6], 2),
-    segment(5, 6, [5, 6], 2),
-    segment(5, 0, [5, 0], 3),
-    segment(6, 0, [6, 0], 3),
-    segment(0, 3, [0, 0], 3),
-    segment(0, 4, [0, 0], 3),
-    segment(3, 4, [0, 0], 3),
-    segment(11, 13, [13, 13], 4),
-    segment(13, 15, [13, 15], 4),
-    segment(5, 7, [7, 7], 5),
-    segment(7, 9, [7, 9], 5),
-];
+const SEGMENTS: [Segment; 17] = {
+    use Layer::*;
 
-fn nearest_segment([x, y]: [f64; 2], joints: &[[f64; 2]; 17]) -> (Segment, f64) {
+    [
+        segment(
+            RightShoulder,
+            RightElbow,
+            [RightShoulder, RightElbow],
+            RightArm,
+        ),
+        segment(RightElbow, RightWrist, [RightElbow, RightWrist], RightArm),
+        segment(RightHip, RightKnee, [RightHip, RightKnee], RightLeg),
+        segment(RightKnee, RightAnkle, [RightKnee, RightAnkle], RightLeg),
+        segment(LeftHip, RightHip, [LeftShoulder, RightShoulder], Torso),
+        segment(LeftHip, LeftShoulder, [LeftShoulder, LeftShoulder], Torso),
+        segment(
+            RightHip,
+            RightShoulder,
+            [RightShoulder, RightShoulder],
+            Torso,
+        ),
+        segment(
+            LeftShoulder,
+            RightShoulder,
+            [LeftShoulder, RightShoulder],
+            Torso,
+        ),
+        segment(LeftShoulder, Nose, [LeftShoulder, Nose], Head),
+        segment(RightShoulder, Nose, [RightShoulder, Nose], Head),
+        segment(Nose, LeftEar, [Nose, Nose], Head),
+        segment(Nose, RightEar, [Nose, Nose], Head),
+        segment(LeftEar, RightEar, [Nose, Nose], Head),
+        segment(LeftHip, LeftKnee, [LeftHip, LeftKnee], LeftLeg),
+        segment(LeftKnee, LeftAnkle, [LeftKnee, LeftAnkle], LeftLeg),
+        segment(LeftShoulder, LeftElbow, [LeftShoulder, LeftElbow], LeftArm),
+        segment(LeftElbow, LeftWrist, [LeftElbow, LeftWrist], LeftArm),
+    ]
+};
+
+fn nearest_segment(
+    [x, y]: [f64; 2],
+    joints: &[[f64; 2]; 17],
+    layer: Option<Layer>,
+) -> (Segment, f64) {
     SEGMENTS
         .into_iter()
+        .filter(|segment| layer.is_none_or(|layer| segment.layer == layer))
         .map(|segment| {
             let [ax, ay] = joints[segment.start];
             let [bx, by] = joints[segment.end];
@@ -176,26 +210,29 @@ fn nearest_segment([x, y]: [f64; 2], joints: &[[f64; 2]; 17]) -> (Segment, f64) 
 
 impl Mesh {
     fn skin_humanoid(&mut self, joints: &[[f64; 2]; 17]) {
-        self.skin = self
-            .vertices
-            .iter()
-            .map(|&vertex| {
-                let (segment, fraction) = nearest_segment(vertex, joints);
-                VertexSkin {
-                    joints: segment.skin,
-                    weights: [1.0 - fraction, fraction],
-                }
-            })
-            .collect();
-        self.layers = self
-            .triangles
-            .iter()
-            .map(|triangle| {
-                let [a, b, c] = triangle.map(|index| self.vertices[index]);
-                let center = [(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0];
-                nearest_segment(center, joints).0.layer
-            })
-            .collect();
+        let vertices = std::mem::take(&mut self.vertices);
+        let mut layered_indices = HashMap::new();
+        for triangle in &mut self.triangles {
+            let [a, b, c] = triangle.map(|index| vertices[index]);
+            let center = [(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0];
+            let layer = nearest_segment(center, joints, None).0.layer;
+            self.layers.push(layer as u8);
+
+            // Give each layer its own vertices. A limb cannot pull on a face in another layer.
+            for index in triangle {
+                *index = *layered_indices.entry((*index, layer)).or_insert_with(|| {
+                    let vertex = vertices[*index];
+                    let (segment, fraction) = nearest_segment(vertex, joints, Some(layer));
+                    let index = self.vertices.len();
+                    self.vertices.push(vertex);
+                    self.skin.push(VertexSkin {
+                        joints: segment.skin,
+                        weights: [1.0 - fraction, fraction],
+                    });
+                    index
+                });
+            }
+        }
     }
 
     fn from_texture(texture: &RgbaImage) -> Option<Self> {

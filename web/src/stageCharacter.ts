@@ -1,12 +1,8 @@
 import * as THREE from 'three';
-import {
-  type BvhMotion,
-  type JointPose,
-  type MotionName,
-  retargetPose,
-} from './bvhMotion';
+import { type BvhMotion, type MotionName, retargetPose } from './bvhMotion';
 import {
   type CharacterDeformer,
+  createRestPose,
   GpuLbsDeformer,
   type Rig,
 } from './characterDeformer';
@@ -38,11 +34,7 @@ export async function loadStageCharacter(
 
   const height = texture.image.height - 2;
   const born = performance.now();
-  const pose: JointPose[] = rig.bones.map(({ position: [x, y] }) => ({
-    x,
-    y: -y,
-    angle: 0,
-  }));
+  const pose = createRestPose(rig.bones);
   const turns: (number | undefined)[] = new Array(rig.bones.length);
 
   return {

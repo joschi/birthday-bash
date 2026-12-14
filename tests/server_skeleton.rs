@@ -432,8 +432,17 @@ async fn real_model_selects_the_rig_for_uploaded_drawings() -> anyhow::Result<()
                 assert!(indices.iter().all(|joint| joint.as_u64().unwrap() < 17));
             }
             let layers = mesh["layers"].as_array().unwrap();
-            assert_eq!(mesh["triangles"].as_array().unwrap().len(), layers.len());
+            let triangles = mesh["triangles"].as_array().unwrap();
+            assert_eq!(triangles.len(), layers.len());
             assert!(layers.iter().any(|layer| layer != &layers[0]));
+            let mut vertex_layers = vec![None; skin.len()];
+            for (triangle, layer) in triangles.iter().zip(layers) {
+                for vertex in triangle.as_array().unwrap() {
+                    let vertex = vertex.as_u64().unwrap() as usize;
+                    let previous = vertex_layers[vertex].get_or_insert(layer);
+                    assert_eq!(*previous, layer, "{fixture}: vertex crosses limb layers");
+                }
+            }
         }
     }
     Ok(())
@@ -455,11 +464,14 @@ async fn low_confidence_keypoints_select_the_wobble_rig() -> anyhow::Result<()> 
                     bottom: height * 0.75,
                 },
                 confidence: 0.9,
-                keypoints: [Keypoint {
+                keypoints: std::array::from_fn(|index| Keypoint {
                     x: width / 2.0,
                     y: height / 2.0,
-                    confidence: 0.2,
-                }; 17],
+                    confidence: match index {
+                        0..=6 | 11 | 12 => 0.9,
+                        _ => 0.2,
+                    },
+                }),
             }))
         }
     }

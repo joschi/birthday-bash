@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { DataTexture, Group, Vector3 } from 'three';
-import { type JointPose, parseBvhMotion, retargetPose } from '../src/bvhMotion';
-import { GpuLbsDeformer } from '../src/characterDeformer';
+import { parseBvhMotion, retargetPose } from '../src/bvhMotion';
+import { GpuLbsDeformer, type JointPose } from '../src/characterDeformer';
 
 const arm = [
   { name: 'left_wrist', parent: 2, position: [8, 0] },
@@ -38,6 +38,10 @@ for (const name of ['wave', 'idle', 'dance'] as const) {
     expect(turns.every((frame) => Number.isFinite(frame[0]))).toBe(true);
     expect(turns.some((frame) => Math.abs(frame[0]) > 0.1)).toBe(true);
     expect(sample(motion.duration)).toEqual(sample(0));
+    if (name === 'wave') {
+      // The authored wave passes 180 degrees at 0.6 seconds.
+      expect(sample(0.6)[0]).toBeCloseTo((191 * Math.PI) / 180, 2);
+    }
   });
 }
 

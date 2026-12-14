@@ -171,7 +171,7 @@ test('a Player can retry a blank Drawing and send a Character to a live Stage', 
   expect(errors).toEqual([]);
 });
 
-test('the Stage renders a Humanoid Rig alongside a Wobble Rig', async ({
+test('the Stage renders both Rig types and releases their WebGL resources', async ({
   page,
 }) => {
   test.skip(
@@ -202,38 +202,92 @@ test('the Stage renders a Humanoid Rig alongside a Wobble Rig', async ({
   const cake = await upload('non-humanoid.png', 'Cake');
   expect(cake.rig_type).toBe('wobble');
 
-  let playTrack: (() => void) | undefined;
+  await page.addInitScript(() => {
+    const gl = WebGL2RenderingContext.prototype;
+    const { createBuffer, createTexture, deleteBuffer, deleteTexture } = gl;
+    let buffers = 0;
+    let textures = 0;
+    const report = () => {
+      document.documentElement.dataset.glBuffers = String(buffers);
+      document.documentElement.dataset.glTextures = String(textures);
+    };
+    gl.createBuffer = function () {
+      const buffer = createBuffer.call(this);
+      if (buffer) buffers++;
+      report();
+      return buffer;
+    };
+    gl.createTexture = function () {
+      const texture = createTexture.call(this);
+      if (texture) textures++;
+      report();
+      return texture;
+    };
+    gl.deleteBuffer = function (buffer) {
+      deleteBuffer.call(this, buffer);
+      if (buffer) buffers--;
+      report();
+    };
+    gl.deleteTexture = function (texture) {
+      deleteTexture.call(this, texture);
+      if (texture) textures--;
+      report();
+    };
+  });
+
+  let sendRoom: ((visible: boolean, playing?: boolean) => void) | undefined;
   await page.routeWebSocket('**/ws', (socket) => {
     const server = socket.connectToServer();
     server.onMessage((message) => {
-      socket.send(message);
       if (typeof message !== 'string') return;
       const event = JSON.parse(message);
-      if (event.type === 'room_state') {
-        playTrack = () =>
-          socket.send(
-            JSON.stringify({
-              ...event,
-              room: { ...event.room, track_playing: true },
-            }),
-          );
-      }
+      if (event.type !== 'room_state') return;
+      sendRoom = (visible, playing = false) =>
+        socket.send(
+          JSON.stringify({
+            ...event,
+            room: {
+              ...event.room,
+              characters: visible ? event.room.characters : [],
+              active_stage_count: visible ? event.room.active_stage_count : 0,
+              track_playing: playing,
+            },
+          }),
+        );
+      sendRoom(false);
     });
   });
-  const idle = page.waitForResponse('**/assets/motion/idle.bvh');
-  const wave = page.waitForResponse('**/assets/motion/wave.bvh');
+  const gpuResources = () =>
+    page.evaluate(() => {
+      const { glBuffers, glTextures } = document.documentElement.dataset;
+      return { buffers: Number(glBuffers), textures: Number(glTextures) };
+    });
   await page.goto('/stage');
   await page
     .getByRole('button', { name: 'Start Stage & Audio', exact: true })
     .click();
-  await expect(page.getByText('Dancer', { exact: true })).toBeVisible();
-  await expect(page.getByText('Cake', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('ws-status')).toHaveText('Live');
+  await expect
+    .poll(async () => (await gpuResources()).buffers)
+    .toBeGreaterThan(0);
+  const baseline = await gpuResources();
+
+  const idle = page.waitForResponse('**/assets/motion/idle.bvh');
+  const wave = page.waitForResponse('**/assets/motion/wave.bvh');
+  expect(sendRoom).toBeDefined();
+  sendRoom?.(true);
   expect((await idle).ok()).toBe(true);
   expect((await wave).ok()).toBe(true);
-  expect(playTrack).toBeDefined();
-  const dance = page.waitForResponse('**/assets/motion/dance.bvh');
-  playTrack?.();
-  expect((await dance).ok()).toBe(true);
+  await expect(page.getByText('Dancer', { exact: true })).toBeVisible();
+  await expect(page.getByText('Cake', { exact: true })).toBeVisible();
+  await expect
+    .poll(async () => (await gpuResources()).textures)
+    .toBeGreaterThan(baseline.textures);
 
+  const dance = page.waitForResponse('**/assets/motion/dance.bvh');
+  sendRoom?.(true, true);
+  expect((await dance).ok()).toBe(true);
+  sendRoom?.(false);
+  await expect.poll(gpuResources).toEqual(baseline);
   expect(errors).toEqual([]);
 });

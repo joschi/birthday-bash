@@ -1,16 +1,10 @@
 import { AnimationMixer, type Bone, Vector3 } from 'three';
 import { BVHLoader } from 'three/addons/loaders/BVHLoader.js';
-import type { RigBone } from './characterDeformer';
-
-export interface JointPose {
-  x: number;
-  y: number;
-  angle: number;
-}
+import type { JointPose, RigBone } from './characterDeformer';
 
 type Turns = (number | undefined)[];
 
-/** Move each joint by its Drawing's rest vector, turned in the Stage plane. */
+/** Move each joint by the Rig's rest vector, turned in the Stage plane. */
 export function retargetPose(
   bones: readonly RigBone[],
   turns: readonly (number | undefined)[],
@@ -98,7 +92,8 @@ export function parseBvhMotion(
     {
       first: Bone;
       last: Bone;
-      startAngle: number;
+      previousAngle: number;
+      turn: number;
       samples: Float32Array;
     }
   >();
@@ -109,7 +104,8 @@ export function parseBvhMotion(
       segments.set(name, {
         first,
         last,
-        startAngle: 0,
+        previousAngle: 0,
+        turn: 0,
         samples: new Float32Array(steps + 1),
       });
     }
@@ -121,21 +117,21 @@ export function parseBvhMotion(
   for (let frame = 0; frame < steps; frame++) {
     mixer.setTime(start + (duration * frame) / steps);
     root.updateMatrixWorld(true);
+    // Fade to the start pose so the clip can loop without a jump.
+    const endFade = Math.min(1, (duration * (steps - frame)) / steps / 0.3);
     for (const segment of segments.values()) {
       vector
         .setFromMatrixPosition(segment.last.matrixWorld)
         .sub(origin.setFromMatrixPosition(segment.first.matrixWorld));
       const angle = Math.atan2(vector.y, vector.x);
-      if (frame === 0) segment.startAngle = angle;
+      if (frame > 0) segment.turn += wrapAngle(angle - segment.previousAngle);
+      segment.previousAngle = angle;
 
       // A vector that points toward the camera has no stable 2D angle.
       const projection =
         Math.hypot(vector.x, vector.y) / (vector.length() || 1);
-      const turn =
-        wrapAngle(angle - segment.startAngle) * Math.min(1, projection * 3);
-      // Fade to the start pose so the clip can loop without a jump.
-      const endFade = Math.min(1, (duration * (steps - frame)) / steps / 0.3);
-      segment.samples[frame] = turn * endFade;
+      segment.samples[frame] =
+        segment.turn * Math.min(1, projection * 3) * endFade;
     }
   }
   mixer.stopAllAction();
@@ -156,8 +152,7 @@ export function parseBvhMotion(
         const track = samples.get(name);
         if (!track) return;
         const turn =
-          track[index] +
-          wrapAngle(track[index + 1] - track[index]) * (frame - index);
+          track[index] + (track[index + 1] - track[index]) * (frame - index);
         turns[joint] = (turns[joint] ?? 0) + strength * turn;
       });
     },
