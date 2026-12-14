@@ -31,4 +31,4 @@ jobs:
         run: make check
 
       - name: Check phone preview in WebKit
-        run: npm --prefix web run test:e2e:webkit
+        run: npm --prefix web run --ignore-scripts test:e2e:webkit

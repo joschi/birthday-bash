@@ -1,7 +1,8 @@
 .PHONY: check check-fast check-pose lint test e2e hooks
 
 check: check-fast
-	$(MAKE) e2e
+	cargo build --bin birthday-bash
+	npm --prefix web run --ignore-scripts test:e2e
 
 check-fast: lint test
 

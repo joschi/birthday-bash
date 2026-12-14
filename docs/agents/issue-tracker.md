@@ -12,6 +12,12 @@ Issues and specs for this repo live as markdown files in `.scratch/`.
 - For vision tickets, specify representative inputs and expected results. Include accepted and rejected inputs or fallback results as applicable.
 - For Rig selection, include a Drawing with confident face and torso keypoints and low limb confidence. For limb weights, include a Drawing with touching limbs and state which joints can move each layer.
 
+## Persistence tickets
+
+When a change writes to SQLite and disk, give the initial state, action, and expected result for a restart, a retry after partial failure, and concurrent requests that affect the same record. For example, publish a Character, update it twice, expire its preview, restart the server, and delete the Character. The Character must be absent from the roster, and files for all three versions must be gone.
+
+Run the examples through the HTTP and WebSocket tests that apply before the first implementation commit.
+
 ## When a skill says "publish to the issue tracker"
 
 Create a new file under `.scratch/<feature-slug>/` (creating the directory if needed).
