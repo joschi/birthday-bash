@@ -11,6 +11,15 @@ Issues and specs for this repo live as markdown files in `.scratch/`.
 - Comments and conversation history append to the bottom of the file under a `## Comments` heading
 - For vision tickets, specify representative inputs and expected results. Include accepted and rejected inputs or fallback results as applicable.
 - For Rig selection, include a Drawing with confident face and torso keypoints and low limb confidence. For limb weights, include a Drawing with touching limbs and state which joints can move each layer.
+- Give automated checks and manual hardware checks separate checklist items. For a hardware check, name the equipment and the expected result.
+
+## Browser tests
+
+Before the first local Playwright run, run `npm --prefix web run check:browsers` with permission to launch browsers. If a browser is missing, run `npm --prefix web run install:browsers`.
+
+Run each new test by file before implementing its behavior. Confirm that the server starts, the fixture loads, and the test fails at the assertion for the requested behavior.
+
+For Stage motion, use the [Show Modes test](../../web/tests/show-modes.spec.ts) as the example. Reuse a Drawing that the test server accepts, check the upload result, and measure the rendered motion. For a pose change, compare the rendered shape independently of vertical bounce.
 
 ## Persistence tickets
 

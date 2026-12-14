@@ -1,5 +1,11 @@
 import { defineConfig, devices } from '@playwright/test';
 
+function stageReady(urlVariable: string): RegExp {
+  return new RegExp(
+    String.raw`Stage +\(/stage\): (?<${urlVariable}>http://127\.0\.0\.1:\d+)/stage`,
+  );
+}
+
 export default defineConfig({
   testDir: './tests',
   outputDir: `test-results/${process.pid}`,
@@ -27,7 +33,7 @@ export default defineConfig({
     {
       command: 'node tests/serve-e2e.mjs',
       wait: {
-        stdout: /Stage +\(\/stage\): (?<playwright_test_base_url>http:\/\/127\.0\.0\.1:\d+)\/stage/,
+        stdout: stageReady('playwright_test_base_url'),
       },
       gracefulShutdown: { signal: 'SIGTERM', timeout: 2000 },
       timeout: 30_000,
@@ -43,7 +49,7 @@ export default defineConfig({
     {
       command: 'node tests/serve-e2e.mjs',
       wait: {
-        stdout: /Stage +\(\/stage\): (?<birthday_bash_show_url>http:\/\/127\.0\.0\.1:\d+)\/stage/,
+        stdout: stageReady('birthday_bash_show_url'),
       },
       gracefulShutdown: { signal: 'SIGTERM', timeout: 2000 },
       timeout: 30_000,

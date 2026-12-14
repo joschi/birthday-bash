@@ -9,6 +9,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "biome check src tests",
     "lint:fix": "biome check --write src tests",
+    "install:browsers": "playwright install chromium webkit",
+    "check:browsers": "node tests/check-browsers.mjs",
     "pretest:e2e": "npm run build && cargo build --manifest-path ../Cargo.toml --bin birthday-bash",
     "test:e2e": "playwright test --project=chromium",
     "pretest:e2e:webkit": "npm run pretest:e2e",

@@ -8,7 +8,8 @@
 
 - [x] `/host` can switch between *Dance Party*, *Birthday Bash*, and *Rhyme Theater*, choose tracks/backdrops, play/pause, and edit persisted Birthday Name and age
 - [x] The server includes `track_playing` in the room snapshot and broadcasts its value after the Host starts or pauses playback. A Stage that connects during playback receives the active state in its first snapshot.
-- [ ] `/stage` plays local `.ogg` tracks via Web Audio synchronized with `.bvh` choreography (and **Wobble Rig** beat bounce) so Chrome tab casting streams video and audio together
+- [x] `/stage` plays local `.ogg` tracks via Web Audio synchronized with `.bvh` choreography and **Wobble Rig** beat bounce.
+- [ ] Cast the Chrome Stage tab to a Chromecast receiver. Verify that the TV plays the Stage audio and video together.
 - [x] *Birthday Bash* renders a personalized birthday banner, cake/candle props, and confetti; *Rhyme Theater* runs spotlight turn-taking with synchronized captions via a decoupled `PerformanceTrack` cue abstraction
 - [x] **Characters** arriving mid-show join an open **Stage** slot with a brief entrance animation without interrupting or restarting current music playback
 - [x] Playwright verification confirms **Show Mode** switching, Birthday Name persistence, mid-show **Character** arrival, and clean WebGL rendering across all three modes
