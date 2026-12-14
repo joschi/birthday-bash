@@ -54,14 +54,14 @@ keypoints, with visibility preserved.
 ## Verify the model
 
 ```sh
-npm --prefix web run build
-cargo test --release --test ort_pose_detector -- --ignored --nocapture
+make check-pose
 ```
 
 Run the test on both an Apple M1 and Linux x86_64 with AVX2. ONNX Runtime
 tries CoreML on macOS arm64 and uses its CPU provider for unsupported
 operations. On Linux, it uses the CPU provider and detects the supported CPU
-instructions. The test warms the session, then measures each inference with
+instructions. The detector test warms the session, then measures each inference with
 letterboxing and output decoding. It checks the box location, keypoints,
-and rejection of a blank and non-humanoid Drawing. Set
+and rejection of a blank and non-humanoid Drawing. The upload test checks
+Rig selection through the server. Set
 `BIRTHDAY_BASH_POSE_MODEL` to test an export in a different directory.

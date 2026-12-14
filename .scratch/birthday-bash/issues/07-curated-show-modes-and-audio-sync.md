@@ -7,7 +7,9 @@
 **Status:** ready-for-agent
 
 - [ ] `/host` can switch between *Dance Party*, *Birthday Bash*, and *Rhyme Theater*, choose tracks/backdrops, play/pause, and edit persisted Birthday Name and age
+- [ ] The server includes `track_playing` in the room snapshot and broadcasts its value after the Host starts or pauses playback. A Stage that connects during playback receives the active state in its first snapshot.
 - [ ] `/stage` plays local `.ogg` tracks via Web Audio synchronized with `.bvh` choreography (and **Wobble Rig** beat bounce) so Chrome tab casting streams video and audio together
 - [ ] *Birthday Bash* renders a personalized birthday banner, cake/candle props, and confetti; *Rhyme Theater* runs spotlight turn-taking with synchronized captions via a decoupled `PerformanceTrack` cue abstraction
 - [ ] **Characters** arriving mid-show join an open **Stage** slot with a brief entrance animation without interrupting or restarting current music playback
 - [ ] Playwright verification confirms **Show Mode** switching, Birthday Name persistence, mid-show **Character** arrival, and clean WebGL rendering across all three modes
+- [ ] A Playwright test starts and pauses a track from `/host`. It verifies that the real server messages switch a Humanoid Rig between dance and lobby motion on `/stage`.

@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test';
+import type { Character, ServerEvent } from '../src/types';
+import { humanoidRig } from './fixtures/humanoid-rig';
 
 test('stage renders WebGL2 canvas, QR code, audio unlock, and live WebSocket state', async ({
   page,
@@ -23,7 +25,9 @@ test('stage renders WebGL2 canvas, QR code, audio unlock, and live WebSocket sta
 
   const qrBox = page.getByTestId('stage-qr');
   await expect(qrBox).toBeVisible();
-  await expect(page.getByTestId('stage-qr-url')).toContainText(':18080/join');
+  await expect(page.getByTestId('stage-qr-url')).toContainText(
+    `:${new URL(page.url()).port}/join`,
+  );
   const qrLoaded = await qrBox.locator('img').evaluate((img) => {
     const el = img as HTMLImageElement;
     return el.complete && el.naturalWidth > 0;
@@ -174,32 +178,37 @@ test('a Player can retry a blank Drawing and send a Character to a live Stage', 
 test('the Stage renders both Rig types and releases their WebGL resources', async ({
   page,
 }) => {
-  test.skip(
-    !test.info().config.metadata.trainedPoseModel,
-    'Requires the local trained pose model',
-  );
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => {
     if (message.type() === 'error') errors.push(message.text());
   });
 
-  await page.goto('/join');
-  const picker = page.getByLabel('Take or choose a picture');
-  const upload = async (fixture: string, name: string) => {
-    await picker.setInputFiles(`../tests/fixtures/pose/${fixture}`);
-    await page.getByLabel('Character name').fill(name);
-    const response = page.waitForResponse((response) =>
-      response.url().endsWith('/api/characters'),
-    );
-    await page.getByRole('button', { name: 'Send to Stage' }).click();
-    const result = await response;
-    expect(result.status()).toBe(201);
-    return result.json();
+  const humanoid: Character = {
+    id: 'humanoid-fixture',
+    name: 'Dancer',
+    rig_type: 'humanoid',
+    slot: 2,
+    rig_url: '/test-fixtures/humanoid/rig.json',
+    texture_url: '/test-fixtures/humanoid/cutout.jpg',
   };
-  const humanoid = await upload('upright.jpg', 'Dancer');
-  expect(humanoid.rig_type).toBe('humanoid');
-  const cake = await upload('non-humanoid.png', 'Cake');
+  await page.route(humanoid.rig_url, (route) =>
+    route.fulfill({ json: humanoidRig }),
+  );
+  await page.route(humanoid.texture_url, (route) =>
+    route.fulfill({ path: '../tests/fixtures/pose/upright.jpg' }),
+  );
+
+  await page.goto('/join');
+  await page
+    .getByLabel('Take or choose a picture')
+    .setInputFiles('../tests/fixtures/pose/non-humanoid.png');
+  await page.getByLabel('Character name').fill('Cake');
+  const upload = page.waitForResponse('**/api/characters');
+  await page.getByRole('button', { name: 'Send to Stage' }).click();
+  const response = await upload;
+  expect(response.status()).toBe(201);
+  const cake: Character = await response.json();
   expect(cake.rig_type).toBe('wobble');
 
   await page.addInitScript(() => {
@@ -240,7 +249,7 @@ test('the Stage renders both Rig types and releases their WebGL resources', asyn
     const server = socket.connectToServer();
     server.onMessage((message) => {
       if (typeof message !== 'string') return;
-      const event = JSON.parse(message);
+      const event: ServerEvent = JSON.parse(message);
       if (event.type !== 'room_state') return;
       sendRoom = (visible, playing = false) =>
         socket.send(
@@ -248,8 +257,8 @@ test('the Stage renders both Rig types and releases their WebGL resources', asyn
             ...event,
             room: {
               ...event.room,
-              characters: visible ? event.room.characters : [],
-              active_stage_count: visible ? event.room.active_stage_count : 0,
+              characters: visible ? [cake, humanoid] : [],
+              active_stage_count: visible ? 2 : 0,
               track_playing: playing,
             },
           }),
@@ -282,7 +291,7 @@ test('the Stage renders both Rig types and releases their WebGL resources', asyn
   await expect(page.getByText('Cake', { exact: true })).toBeVisible();
   await expect
     .poll(async () => (await gpuResources()).textures)
-    .toBeGreaterThan(baseline.textures);
+    .toBeGreaterThanOrEqual(baseline.textures + 4);
 
   const dance = page.waitForResponse('**/assets/motion/dance.bvh');
   sendRoom?.(true, true);

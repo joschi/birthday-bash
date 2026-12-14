@@ -415,32 +415,158 @@ async fn real_model_selects_the_rig_for_uploaded_drawings() -> anyhow::Result<()
         let rig: serde_json::Value = serde_json::from_slice(&rig)?;
         assert_eq!(rig["bones"].as_array().unwrap().len(), joints, "{fixture}");
         if expected == "humanoid" {
-            let mesh = &rig["mesh"];
-            let skin = mesh["skin"].as_array().unwrap();
-            assert_eq!(mesh["vertices"].as_array().unwrap().len(), skin.len());
-            for vertex in skin {
-                let weights = vertex["weights"].as_array().unwrap();
-                assert!((1..=4).contains(&weights.len()));
-                let weights: Vec<f64> = weights
+            assert_limb_layers(&rig, fixture);
+        }
+    }
+    Ok(())
+}
+
+fn assert_limb_layers(rig: &serde_json::Value, fixture: &str) {
+    let mesh = &rig["mesh"];
+    let skin = mesh["skin"].as_array().unwrap();
+    assert_eq!(mesh["vertices"].as_array().unwrap().len(), skin.len());
+    for vertex in skin {
+        let weights = vertex["weights"].as_array().unwrap();
+        assert!((1..=4).contains(&weights.len()));
+        let weights: Vec<f64> = weights
+            .iter()
+            .map(|value| value.as_f64().unwrap())
+            .collect();
+        assert!(weights.iter().all(|weight| (0.0..=1.0).contains(weight)));
+        assert!((weights.iter().sum::<f64>() - 1.0).abs() < 1e-9);
+        let indices = vertex["joints"].as_array().unwrap();
+        assert_eq!(indices.len(), weights.len());
+        assert!(indices.iter().all(|joint| joint.as_u64().unwrap() < 17));
+    }
+    let layers = mesh["layers"].as_array().unwrap();
+    let triangles = mesh["triangles"].as_array().unwrap();
+    assert_eq!(triangles.len(), layers.len());
+    assert!(layers.iter().any(|layer| layer != &layers[0]));
+    let mut vertex_layers = vec![None; skin.len()];
+    for (triangle, layer) in triangles.iter().zip(layers) {
+        for vertex in triangle.as_array().unwrap() {
+            let vertex = vertex.as_u64().unwrap() as usize;
+            let previous = vertex_layers[vertex].get_or_insert(layer);
+            assert_eq!(*previous, layer, "{fixture}: vertex crosses limb layers");
+        }
+    }
+}
+
+#[tokio::test]
+async fn touching_arms_use_separate_limb_layers() -> anyhow::Result<()> {
+    use birthday_bash::{BoundingBox, Keypoint, PoseDetection, PoseDetector};
+
+    struct TouchingArms;
+    impl PoseDetector for TouchingArms {
+        fn detect(&self, _: &image::RgbImage) -> anyhow::Result<Option<PoseDetection>> {
+            let joints = [
+                [160., 72.],
+                [169., 65.],
+                [151., 65.],
+                [181., 71.],
+                [139., 71.],
+                [189., 107.],
+                [131., 107.],
+                [224., 151.],
+                [96., 151.],
+                [162., 152.],
+                [158., 152.],
+                [177., 189.],
+                [143., 189.],
+                [180., 224.],
+                [140., 224.],
+                [184., 261.],
+                [136., 261.],
+            ];
+            Ok(Some(PoseDetection {
+                bounds: BoundingBox {
+                    left: 87.,
+                    top: 54.,
+                    right: 233.,
+                    bottom: 268.,
+                },
+                confidence: 0.9,
+                keypoints: joints.map(|[x, y]| Keypoint {
+                    x,
+                    y,
+                    confidence: 0.9,
+                }),
+            }))
+        }
+    }
+
+    let dir = TempDir::new()?;
+    let app = build_app(
+        AppConfig {
+            data_dir: dir.path().to_path_buf(),
+            join_url: "http://127.0.0.1:8080/join".into(),
+            host_pin: None,
+        },
+        Arc::new(TouchingArms),
+    )
+    .await?;
+    let drawing = image::GrayImage::from_fn(320, 320, |x, y| {
+        let head = (133..188).contains(&x) && (54..104).contains(&y);
+        let torso = (126..195).contains(&x) && (97..202).contains(&y);
+        let shoulders = (88..233).contains(&x) && (100..116).contains(&y);
+        let arms =
+            [(88..105), (216..233)].iter().any(|arm| arm.contains(&x)) && (100..160).contains(&y);
+        let touching_hands = (88..233).contains(&x) && (144..161).contains(&y);
+        let legs =
+            [(128..151), (171..193)].iter().any(|leg| leg.contains(&x)) && (187..268).contains(&y);
+        image::Luma([
+            if head || torso || shoulders || arms || touching_hands || legs {
+                20
+            } else {
+                250
+            },
+        ])
+    });
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    drawing.write_to(&mut bytes, image::ImageFormat::Png)?;
+    let response = upload_drawing(app.clone(), bytes.get_ref()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let character: serde_json::Value =
+        serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+    assert_eq!(character["rig_type"], "humanoid");
+    let rig = get(app, character["rig_url"].as_str().unwrap()).await;
+    let rig: serde_json::Value = serde_json::from_slice(&rig)?;
+    assert_limb_layers(&rig, "touching arms");
+
+    let mesh = &rig["mesh"];
+    let layers = mesh["layers"].as_array().unwrap();
+    let triangles = mesh["triangles"].as_array().unwrap();
+    let skin = mesh["skin"].as_array().unwrap();
+    let bones = rig["bones"].as_array().unwrap();
+    for (layer, side) in [(0, "right"), (5, "left")] {
+        assert!(layers.iter().any(|value| *value == layer));
+        let arm = [
+            format!("{side}_shoulder"),
+            format!("{side}_elbow"),
+            format!("{side}_wrist"),
+        ];
+        for (face, _) in triangles
+            .iter()
+            .zip(layers)
+            .filter(|(_, depth)| **depth == layer)
+        {
+            for vertex in face.as_array().unwrap() {
+                let skin = &skin[vertex.as_u64().unwrap() as usize];
+                for (joint, weight) in skin["joints"]
+                    .as_array()
+                    .unwrap()
                     .iter()
-                    .map(|value| value.as_f64().unwrap())
-                    .collect();
-                assert!(weights.iter().all(|weight| (0.0..=1.0).contains(weight)));
-                assert!((weights.iter().sum::<f64>() - 1.0).abs() < 1e-9);
-                let indices = vertex["joints"].as_array().unwrap();
-                assert_eq!(indices.len(), weights.len());
-                assert!(indices.iter().all(|joint| joint.as_u64().unwrap() < 17));
-            }
-            let layers = mesh["layers"].as_array().unwrap();
-            let triangles = mesh["triangles"].as_array().unwrap();
-            assert_eq!(triangles.len(), layers.len());
-            assert!(layers.iter().any(|layer| layer != &layers[0]));
-            let mut vertex_layers = vec![None; skin.len()];
-            for (triangle, layer) in triangles.iter().zip(layers) {
-                for vertex in triangle.as_array().unwrap() {
-                    let vertex = vertex.as_u64().unwrap() as usize;
-                    let previous = vertex_layers[vertex].get_or_insert(layer);
-                    assert_eq!(*previous, layer, "{fixture}: vertex crosses limb layers");
+                    .zip(skin["weights"].as_array().unwrap())
+                {
+                    if weight.as_f64().unwrap() > 0.0 {
+                        let name = bones[joint.as_u64().unwrap() as usize]["name"]
+                            .as_str()
+                            .unwrap();
+                        assert!(
+                            arm.iter().any(|part| part == name),
+                            "{side} arm uses {name}"
+                        );
+                    }
                 }
             }
         }

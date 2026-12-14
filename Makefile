@@ -1,9 +1,15 @@
-.PHONY: check check-fast lint test e2e hooks
+.PHONY: check check-fast check-pose lint test e2e hooks
 
 check: check-fast
 	$(MAKE) e2e
 
 check-fast: lint test
+
+check-pose:
+	@model="$${BIRTHDAY_BASH_POSE_MODEL-assets/drawn_humanoid_pose.onnx}"; \
+		test -r "$$model" || { printf 'Cannot read pose model at %s. See scripts/pose/README.md.\n' "$$model" >&2; exit 1; }
+	npm --prefix web run build
+	cargo test --release --test ort_pose_detector --test server_skeleton -- --ignored --nocapture
 
 lint:
 	./scripts/check-glossary.sh

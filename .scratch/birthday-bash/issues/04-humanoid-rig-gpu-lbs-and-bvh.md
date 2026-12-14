@@ -25,6 +25,8 @@
 | The held-out upright humanoid Drawing, including its shadowed and rotated variants | A **Humanoid Rig** with 17 joints |
 | The non-humanoid cake Drawing | A **Wobble Rig** |
 | A readable Drawing with a detected box and keypoint confidence below the threshold | A **Wobble Rig** |
+| A readable Drawing with confident face and torso keypoints and low confidence in all elbows, wrists, knees, and ankles | A **Wobble Rig** |
+| A humanoid Drawing with touching limbs | A **Humanoid Rig** whose faces use separate vertices and joint weights for each limb layer |
 | Blank paper with a shadow | A retry message and no new **Character** |
 
 Use the [pose test fixtures](../../../tests/fixtures/pose/README.md) for the humanoid and cake examples.

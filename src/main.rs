@@ -14,7 +14,7 @@ use birthday_bash::{
 #[derive(Debug, Parser)]
 #[command(name = "birthday-bash", about = "Local animated drawings party server")]
 struct Cli {
-    /// TCP port to bind on 0.0.0.0.
+    /// TCP port to bind on 0.0.0.0. Use 0 for an available port.
     #[arg(long, default_value_t = 8080)]
     port: u16,
 
@@ -38,15 +38,6 @@ async fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
-    let join_url = detect_join_url(cli.port);
-    let host_pin = resolve_startup_pin(cli.no_pin);
-
-    let config = AppConfig {
-        data_dir: cli.data_dir,
-        join_url: join_url.clone(),
-        host_pin: host_pin.clone(),
-    };
-
     let assets_dir = cli.assets_dir.unwrap_or_else(|| {
         std::env::current_exe()
             .ok()
@@ -64,25 +55,24 @@ async fn main() -> Result<()> {
         );
         Arc::new(StubPoseDetector)
     };
-    let app = build_app_with_assets(config, pose_detector, &assets_dir).await?;
     let addr = SocketAddr::from(([0, 0, 0, 0], cli.port));
     let listener = tokio::net::TcpListener::bind(addr).await?;
+    let port = listener.local_addr()?.port();
+    let join_url = detect_join_url(port);
+    let host_pin = resolve_startup_pin(cli.no_pin);
+    let config = AppConfig {
+        data_dir: cli.data_dir,
+        join_url: join_url.clone(),
+        host_pin: host_pin.clone(),
+    };
+    let app = build_app_with_assets(config, pose_detector, &assets_dir).await?;
 
-    println!(
-        "Birthday Bash server listening on http://0.0.0.0:{}",
-        cli.port
-    );
+    println!("Birthday Bash server listening on http://0.0.0.0:{port}");
     println!("Players (/join): {join_url}");
-    println!("Stage   (/stage): http://127.0.0.1:{}/stage", cli.port);
+    println!("Stage   (/stage): http://127.0.0.1:{port}/stage");
     match &host_pin {
-        Some(pin) => println!(
-            "Host    (/host): http://127.0.0.1:{}/host (PIN: {pin})",
-            cli.port
-        ),
-        None => println!(
-            "Host    (/host): http://127.0.0.1:{}/host (PIN disabled)",
-            cli.port
-        ),
+        Some(pin) => println!("Host    (/host): http://127.0.0.1:{port}/host (PIN: {pin})"),
+        None => println!("Host    (/host): http://127.0.0.1:{port}/host (PIN disabled)"),
     }
 
     axum::serve(listener, app).await?;

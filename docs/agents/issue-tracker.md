@@ -10,6 +10,7 @@ Issues and specs for this repo live as markdown files in `.scratch/`.
 - Triage state is recorded as a `Status:` line near the top of each issue file (see `triage-labels.md` for the role strings)
 - Comments and conversation history append to the bottom of the file under a `## Comments` heading
 - For vision tickets, specify representative inputs and expected results. Include accepted and rejected inputs or fallback results as applicable.
+- For Rig selection, include a Drawing with confident face and torso keypoints and low limb confidence. For limb weights, include a Drawing with touching limbs and state which joints can move each layer.
 
 ## When a skill says "publish to the issue tracker"
 
