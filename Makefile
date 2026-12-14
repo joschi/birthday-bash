@@ -1,4 +1,4 @@
-.PHONY: check check-fast check-pose lint test e2e hooks package
+.PHONY: check check-fast check-pose check-package lint test e2e hooks package
 
 check: check-fast
 	cargo build --bin birthday-bash
@@ -30,6 +30,9 @@ e2e:
 
 package:
 	./scripts/package-release.sh
+
+check-package:
+	./scripts/check-package.sh
 
 hooks:
 	git config core.hooksPath .githooks

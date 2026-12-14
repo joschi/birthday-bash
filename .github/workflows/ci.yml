@@ -32,3 +32,43 @@ jobs:
 
       - name: Check phone preview in WebKit
         run: npm --prefix web run --ignore-scripts test:e2e:webkit
+
+  release:
+    name: Check release bundle (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Linux x86_64
+            runner: ubuntu-24.04
+          - platform: macOS arm64
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        id: rust
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Cache release dependencies and build files
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/release-cache
+            target/release-bundle
+          key: release-${{ matrix.runner }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'scripts/package-release.sh') }}
+          restore-keys: release-${{ matrix.runner }}-${{ steps.rust.outputs.cachekey }}-
+
+      - name: Compare release builds and check the extracted bundle
+        run: make check-package

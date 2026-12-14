@@ -30,28 +30,41 @@ case "$(uname -s):$(uname -m)" in
     *) printf 'Build on macOS arm64 or Linux x86_64.\n' >&2; exit 1 ;;
 esac
 
-out=$root/target/dist
+out=${1:-$root/target/dist}
 mkdir -p "$out"
+out=$(cd "$out" && pwd)
 work=$(mktemp -d "$out/.package.XXXXXXXX")
-trap 'rm -rf "$work"' EXIT
-runtime_archive=${BIRTHDAY_BASH_ORT_ARCHIVE:-$work/$runtime.tgz}
-if [[ -z ${BIRTHDAY_BASH_ORT_ARCHIVE:-} ]]; then
-    curl -fsSL --retry 2 -o "$runtime_archive" \
+download=
+trap 'rm -rf "$work"; if [[ -n "$download" ]]; then rm -f "$download"; fi' EXIT
+cache=$root/target/release-cache
+runtime_archive=${BIRTHDAY_BASH_ORT_ARCHIVE:-$cache/$runtime.tgz}
+verify_archive() {
+    printf '%s  %s\n' "$digest" "$1" | shasum -a 256 -c
+}
+if [[ -n ${BIRTHDAY_BASH_ORT_ARCHIVE:-} ]]; then
+    verify_archive "$runtime_archive"
+elif ! verify_archive "$runtime_archive" 2>/dev/null; then
+    mkdir -p "$cache"
+    download=$(mktemp "$cache/.download.XXXXXXXX")
+    curl -fsSL --retry 2 -o "$download" \
         "https://github.com/microsoft/onnxruntime/releases/download/v$version/$runtime.tgz"
+    verify_archive "$download"
+    mv "$download" "$runtime_archive"
+    download=
 fi
-printf '%s  %s\n' "$digest" "$runtime_archive" | shasum -a 256 -c
 tar -xzf "$runtime_archive" -C "$work"
 
 npm --prefix web ci --no-audit --no-fund
 npm --prefix web run build
+build=${CARGO_TARGET_DIR:-$root/target/release-bundle}
 ORT_LIB_PATH="$work/$runtime/lib" ORT_PREFER_DYNAMIC_LINK=1 \
-    cargo rustc --release --locked --target "$target" --target-dir "$root/target/release-bundle" \
+    cargo rustc --release --locked --target "$target" --target-dir "$build" \
     --bin birthday-bash -- -C "link-arg=-Wl,-rpath,$rpath"
 
 name=birthday-bash-$platform
 bundle=$work/$name
 mkdir -p "$bundle/assets" "$bundle/licenses"
-cp "target/release-bundle/$target/release/birthday-bash" "$bundle/"
+cp "$build/$target/release/birthday-bash" "$bundle/"
 if [[ $platform == macos-arm64 ]]; then
     versioned_library=libonnxruntime.$version.dylib
     cp "$work/$runtime/lib/$versioned_library" "$bundle/"

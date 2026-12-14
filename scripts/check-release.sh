@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-fixture="$(cd "$(dirname "$0")/.." && pwd)/tests/fixtures/pose/upright.jpg"
+fixture=${2:-$(cd "$(dirname "$0")/.." && pwd)/tests/fixtures/pose/upright.jpg}
+fixture="$(cd "$(dirname "$fixture")" && pwd)/$(basename "$fixture")"
 archive=${1:?Pass the release archive to check.}
 work=$(mktemp -d)
 server=

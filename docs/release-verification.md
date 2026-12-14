@@ -1,6 +1,7 @@
 # Release verification
 
 Record the archive SHA-256, machine, OS and browser versions, results, and date for each run.
+Record the owner or test location for each physical-device check in the release ticket when work starts.
 
 ## Upload and Stage load
 

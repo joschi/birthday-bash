@@ -12,6 +12,10 @@ The runtime uses the macOS system frameworks on Apple silicon and the standard G
 
 Build separately on Linux x86_64 and macOS arm64. Use the oldest OS version you plan to support for each build. Use the same source, Rust and Node.js toolchains, OS SDK, and pose model for repeat builds. Prepare the pose model with `scripts/pose/README.md`. Put it in `assets/drawn_humanoid_pose.onnx` or set `BIRTHDAY_BASH_POSE_MODEL` to its path. Keep a SHA-256 digest of that file with the build records.
 
-Run `make package`. The script uses the Rust and npm lockfiles and checks the SHA-256 digest of the pinned ONNX Runtime download. Set `BIRTHDAY_BASH_ORT_ARCHIVE` to use a local copy of that download. The script puts one archive in `target/dist/` for the current platform.
+Run `make package`. The script uses the Rust and npm lockfiles. It keeps the pinned ONNX Runtime archive in `target/release-cache/` and checks its SHA-256 digest before each build. Set `BIRTHDAY_BASH_ORT_ARCHIVE` to use a local copy of that download. The script puts one archive in `target/dist/` for the current platform.
 
 Run `scripts/check-release.sh target/dist/birthday-bash-macos-arm64.tar.gz` on macOS, or use `target/dist/birthday-bash-linux-x86_64.tar.gz` on Linux. The check extracts the archive, runs the server from another directory with a clean environment, requests the three pages and local assets, and uploads a Drawing through the real pose model.
+
+Run `make check-package` to test the same packaging and smoke checks as CI. It builds twice with the checked-in pose fixture in temporary directories, compares the archives, and tests the extracted bundle.
+
+For repeated Linux builds in a temporary environment, keep the Cargo home, Cargo target directory, and `target/release-cache/` on persistent storage. Use `CARGO_HOME` and `CARGO_TARGET_DIR` to point Cargo to those directories. Finish the builds before you run browser checks on the same machine.

@@ -11,11 +11,19 @@ Issues and specs for this repo live as markdown files in `.scratch/`.
 - Comments and conversation history append to the bottom of the file under a `## Comments` heading
 - For vision tickets, specify representative inputs and expected results. Include accepted and rejected inputs or fallback results as applicable.
 - For Rig selection, include a Drawing with confident face and torso keypoints and low limb confidence. For limb weights, include a Drawing with touching limbs and state which joints can move each layer.
-- Give automated checks and manual hardware checks separate checklist items. For a hardware check, name the equipment and the expected result.
+- Give automated checks and manual hardware checks separate checklist items. Before implementation starts, record the owner or test location, equipment, and expected result for each hardware check. Keep its result pending until someone runs the check on that equipment.
+
+## Timing and load tickets
+
+Name the client interface, the expected result, and the events that must overlap. For example, start ten HTTP uploads. After the first preview succeeds, change Host playback. Require the Stage to receive the WebSocket update within one second and before the last preview completes.
+
+For active playback, name a visible cue that confirms the Show Mode is running. Check that all expected Characters stay visible while they move.
 
 ## Browser tests
 
 Before the first local Playwright run, run `npm --prefix web run check:browsers` with permission to launch browsers. If a browser is missing, run `npm --prefix web run install:browsers`.
+
+Finish local builds, including Linux builds under emulation, before running Playwright.
 
 Run each new test by file before implementing its behavior. Confirm that the server starts, the fixture loads, and the test fails at the assertion for the requested behavior.
 

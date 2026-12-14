@@ -13,6 +13,8 @@
 - [ ] Run the release and load checks on the physical AMD Ryzen 7 5825U Linux machine. Measure Chrome Stage frame rates with ten Characters.
 - [ ] Measure Stage frame rates while casting from both target machines to a Chromecast receiver. On the TV, check that motion is smooth and audio stays synchronized.
 
+The release maintainer owns the open Ryzen, mobile browser, Windows Chrome, and Chromecast checks and records the results in this ticket.
+
 ## Comments
 
 Implementation commits on `main`.

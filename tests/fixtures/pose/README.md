@@ -11,3 +11,5 @@
   `[1, 3, 64, 64]` and one constant output of shape `[1, 56, 1]`.
   It returns the box `[32, 32, 32, 32]` in center/size format, a score of
   0.9, and 17 copies of the keypoint `[32, 32, 0.75]`.
+  The release check uses it with the cake Drawing. Its confident keypoints
+  fall inside the cutout, so the server returns a Humanoid Rig.
