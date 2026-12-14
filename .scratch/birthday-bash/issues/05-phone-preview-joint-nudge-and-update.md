@@ -33,4 +33,4 @@ The review found four issues. The follow-up hides the old preview after a failed
 
 - When the Player selects Humanoid Rig and the detector has no confident pose, the preview starts with default joints that the Player can move.
 - On startup, the server discards preview caches and unreferenced Character assets that are at least 24 hours old.
-- Physical phone checks remain open for the native camera picker and touch interaction on iOS Safari, iPad Safari, and Android Chrome. The acceptance checks used mobile Chromium emulation.
+- CI checks preview and submission in mobile WebKit. Physical phone checks remain open for the native camera picker and touch interaction on iOS Safari, iPad Safari, and Android Chrome.

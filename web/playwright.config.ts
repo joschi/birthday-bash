@@ -1,14 +1,28 @@
-import { defineConfig } from '@playwright/test';
+import { defineConfig, devices } from '@playwright/test';
 
 export default defineConfig({
   testDir: './tests',
   outputDir: `test-results/${process.pid}`,
   timeout: 30_000,
-  use: {
-    launchOptions: {
-      args: ['--use-gl=angle', '--use-angle=swiftshader'],
+  projects: [
+    {
+      name: 'chromium',
+      testIgnore: '**/join-webkit.spec.ts',
+      use: {
+        browserName: 'chromium',
+        launchOptions: {
+          args: ['--use-gl=angle', '--use-angle=swiftshader'],
+        },
+      },
     },
-  },
+    {
+      name: 'webkit',
+      testMatch: '**/join-webkit.spec.ts',
+      // When both projects run together, they share one Stage.
+      dependencies: ['chromium'],
+      use: { ...devices['iPhone 13'] },
+    },
+  ],
   webServer: {
     command: 'node tests/serve-e2e.mjs',
     wait: {

@@ -318,6 +318,26 @@ test.describe('phone preview', () => {
     devices['Pixel 7'];
   test.use({ viewport, deviceScaleFactor, isMobile, hasTouch });
 
+  test('higher cutout sensitivity includes a light mark in the preview', async ({
+    page,
+  }) => {
+    await page.goto('/join');
+    await page
+      .getByLabel('Take or choose a picture')
+      .setInputFiles('tests/fixtures/sensitivity.png');
+    await page.getByRole('button', { name: 'Preview Drawing' }).tap();
+    const preview = page.getByLabel('Drawing preview', { exact: true });
+    await expect(preview).toBeVisible();
+    // At low sensitivity, the cutout includes only the 40-pixel black figure and its margin.
+    await expect(preview).toHaveAttribute('width', '42');
+    const sensitivity = page.getByLabel('Cutout sensitivity');
+    await sensitivity.fill('30');
+    // The light mark extends the cutout by 20 pixels.
+    await expect(preview).toHaveAttribute('width', '62');
+    await sensitivity.fill('0');
+    await expect(preview).toHaveAttribute('width', '42');
+  });
+
   test('a Player can preview a Drawing, move a joint, and replace a Character on Stage', async ({
     page,
     context,
@@ -377,15 +397,7 @@ test.describe('phone preview', () => {
     await expect(preview).toHaveAttribute('width', initialHeight ?? '');
     await expect(preview).toHaveAttribute('height', initialWidth ?? '');
 
-    const reprocessed = page.waitForResponse((response) =>
-      /\/api\/previews\/[a-f0-9]{32}$/.test(response.url()),
-    );
     await page.getByLabel('Cutout sensitivity').fill('15');
-    const sensitivityResponse = await reprocessed;
-    expect(sensitivityResponse.ok()).toBe(true);
-    expect(sensitivityResponse.request().postDataJSON()).toMatchObject({
-      threshold_offset: 15,
-    });
     await expect(send).toBeEnabled();
     await rigType.selectOption('humanoid');
     await expect(send).toBeEnabled();

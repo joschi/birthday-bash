@@ -24,8 +24,11 @@ jobs:
       - name: Install web dependencies
         run: npm --prefix web ci
 
-      - name: Install Playwright Chromium
-        run: npx --prefix web playwright install --with-deps chromium
+      - name: Install Playwright browsers
+        run: npx --prefix web playwright install --with-deps chromium webkit
 
       - name: Run checks
         run: make check
+
+      - name: Check phone preview in WebKit
+        run: npm --prefix web run test:e2e:webkit
