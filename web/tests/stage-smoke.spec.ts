@@ -170,3 +170,70 @@ test('a Player can retry a blank Drawing and send a Character to a live Stage', 
   await expect.poll(readStage).not.toBe(emptyStage);
   expect(errors).toEqual([]);
 });
+
+test('the Stage renders a Humanoid Rig alongside a Wobble Rig', async ({
+  page,
+}) => {
+  test.skip(
+    !test.info().config.metadata.trainedPoseModel,
+    'Requires the local trained pose model',
+  );
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+
+  await page.goto('/join');
+  const picker = page.getByLabel('Take or choose a picture');
+  const upload = async (fixture: string, name: string) => {
+    await picker.setInputFiles(`../tests/fixtures/pose/${fixture}`);
+    await page.getByLabel('Character name').fill(name);
+    const response = page.waitForResponse((response) =>
+      response.url().endsWith('/api/characters'),
+    );
+    await page.getByRole('button', { name: 'Send to Stage' }).click();
+    const result = await response;
+    expect(result.status()).toBe(201);
+    return result.json();
+  };
+  const humanoid = await upload('upright.jpg', 'Dancer');
+  expect(humanoid.rig_type).toBe('humanoid');
+  const cake = await upload('non-humanoid.png', 'Cake');
+  expect(cake.rig_type).toBe('wobble');
+
+  let playTrack: (() => void) | undefined;
+  await page.routeWebSocket('**/ws', (socket) => {
+    const server = socket.connectToServer();
+    server.onMessage((message) => {
+      socket.send(message);
+      if (typeof message !== 'string') return;
+      const event = JSON.parse(message);
+      if (event.type === 'room_state') {
+        playTrack = () =>
+          socket.send(
+            JSON.stringify({
+              ...event,
+              room: { ...event.room, track_playing: true },
+            }),
+          );
+      }
+    });
+  });
+  const idle = page.waitForResponse('**/assets/motion/idle.bvh');
+  const wave = page.waitForResponse('**/assets/motion/wave.bvh');
+  await page.goto('/stage');
+  await page
+    .getByRole('button', { name: 'Start Stage & Audio', exact: true })
+    .click();
+  await expect(page.getByText('Dancer', { exact: true })).toBeVisible();
+  await expect(page.getByText('Cake', { exact: true })).toBeVisible();
+  expect((await idle).ok()).toBe(true);
+  expect((await wave).ok()).toBe(true);
+  expect(playTrack).toBeDefined();
+  const dance = page.waitForResponse('**/assets/motion/dance.bvh');
+  playTrack?.();
+  expect((await dance).ok()).toBe(true);
+
+  expect(errors).toEqual([]);
+});

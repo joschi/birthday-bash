@@ -80,7 +80,11 @@ export function mountStage(root: HTMLElement): () => void {
       wsStatusEl.textContent = status;
     },
     (room) => {
-      stageRenderer.setCharacters(room.characters, room.show_nameplates);
+      stageRenderer.setCharacters(
+        room.characters,
+        room.show_nameplates,
+        room.track_playing,
+      );
       stageCountEl.textContent = `${room.active_stage_count}/10 on Stage`;
       qrUrlEl.textContent = room.join_url;
       qrBoxEl.hidden = !room.show_qr;

@@ -363,3 +363,124 @@ async fn a_solid_figure_on_shadowed_paper_joins_stage() {
         255
     );
 }
+
+#[tokio::test]
+#[ignore = "requires a locally trained pose model"]
+async fn real_model_selects_the_rig_for_uploaded_drawings() -> anyhow::Result<()> {
+    let model = std::env::var_os("BIRTHDAY_BASH_POSE_MODEL")
+        .unwrap_or_else(|| "assets/drawn_humanoid_pose.onnx".into());
+    let detector = Arc::new(birthday_bash::OrtPoseDetector::load(model)?);
+    let dir = TempDir::new()?;
+    let app = build_app(
+        AppConfig {
+            data_dir: dir.path().to_path_buf(),
+            join_url: "http://127.0.0.1:8080/join".into(),
+            host_pin: None,
+        },
+        detector,
+    )
+    .await?;
+    let upright = image::open("tests/fixtures/pose/upright.jpg")?.into_rgb8();
+    let mut shadowed = upright.clone();
+    let midpoint = shadowed.width() / 2;
+    for (x, _, pixel) in shadowed.enumerate_pixels_mut() {
+        if x < midpoint {
+            pixel.0 = pixel.0.map(|channel| (u16::from(channel) * 3 / 5) as u8);
+        }
+    }
+    for (fixture, drawing, expected, joints) in [
+        ("upright", upright.clone(), "humanoid", 17),
+        ("shadowed", shadowed, "humanoid", 17),
+        (
+            "rotated",
+            image::imageops::rotate90(&upright),
+            "humanoid",
+            17,
+        ),
+        (
+            "cake",
+            image::open("tests/fixtures/pose/non-humanoid.png")?.into_rgb8(),
+            "wobble",
+            3,
+        ),
+    ] {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        drawing.write_to(&mut bytes, image::ImageFormat::Png)?;
+        let response = upload_drawing(app.clone(), bytes.get_ref()).await;
+        assert_eq!(response.status(), StatusCode::CREATED, "{fixture}");
+        let character: serde_json::Value =
+            serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+        assert_eq!(character["rig_type"], expected, "{fixture}");
+        let rig = get(app.clone(), character["rig_url"].as_str().unwrap()).await;
+        let rig: serde_json::Value = serde_json::from_slice(&rig)?;
+        assert_eq!(rig["bones"].as_array().unwrap().len(), joints, "{fixture}");
+        if expected == "humanoid" {
+            let mesh = &rig["mesh"];
+            let skin = mesh["skin"].as_array().unwrap();
+            assert_eq!(mesh["vertices"].as_array().unwrap().len(), skin.len());
+            for vertex in skin {
+                let weights = vertex["weights"].as_array().unwrap();
+                assert!((1..=4).contains(&weights.len()));
+                let weights: Vec<f64> = weights
+                    .iter()
+                    .map(|value| value.as_f64().unwrap())
+                    .collect();
+                assert!(weights.iter().all(|weight| (0.0..=1.0).contains(weight)));
+                assert!((weights.iter().sum::<f64>() - 1.0).abs() < 1e-9);
+                let indices = vertex["joints"].as_array().unwrap();
+                assert_eq!(indices.len(), weights.len());
+                assert!(indices.iter().all(|joint| joint.as_u64().unwrap() < 17));
+            }
+            let layers = mesh["layers"].as_array().unwrap();
+            assert_eq!(mesh["triangles"].as_array().unwrap().len(), layers.len());
+            assert!(layers.iter().any(|layer| layer != &layers[0]));
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn low_confidence_keypoints_select_the_wobble_rig() -> anyhow::Result<()> {
+    use birthday_bash::{BoundingBox, Keypoint, PoseDetection, PoseDetector};
+
+    struct LowConfidencePose;
+    impl PoseDetector for LowConfidencePose {
+        fn detect(&self, drawing: &image::RgbImage) -> anyhow::Result<Option<PoseDetection>> {
+            let (width, height) = (drawing.width() as f32, drawing.height() as f32);
+            Ok(Some(PoseDetection {
+                bounds: BoundingBox {
+                    left: width * 0.25,
+                    top: height * 0.25,
+                    right: width * 0.75,
+                    bottom: height * 0.75,
+                },
+                confidence: 0.9,
+                keypoints: [Keypoint {
+                    x: width / 2.0,
+                    y: height / 2.0,
+                    confidence: 0.2,
+                }; 17],
+            }))
+        }
+    }
+
+    let dir = TempDir::new()?;
+    let app = build_app(
+        AppConfig {
+            data_dir: dir.path().to_path_buf(),
+            join_url: "http://127.0.0.1:8080/join".into(),
+            host_pin: None,
+        },
+        Arc::new(LowConfidencePose),
+    )
+    .await?;
+    let response = upload_drawing(app.clone(), &shadowed_paper(true)).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let character: serde_json::Value =
+        serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+    assert_eq!(character["rig_type"], "wobble");
+
+    let response = upload_drawing(app, &shadowed_paper(false)).await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    Ok(())
+}

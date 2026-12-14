@@ -100,7 +100,8 @@ pub(super) async fn upload(
 
     let character = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        let cutout = drawing::process(&bytes).ok_or((StatusCode::UNPROCESSABLE_ENTITY, RETRY))?;
+        let cutout = drawing::process(&bytes, state.pose_detector.as_ref())
+            .ok_or((StatusCode::UNPROCESSABLE_ENTITY, RETRY))?;
         let character = save(&state, name, &bytes, cutout).map_err(|err| {
             tracing::error!(%err, "Could not save Character");
             save_error()
@@ -136,7 +137,7 @@ fn save(
     let directory = state.config.data_dir.join("characters").join(&id);
     fs::create_dir(&directory)?;
     let result = write_assets(&directory, bytes, &cutout)
-        .and_then(|drawing_file| register(state, id, name, drawing_file));
+        .and_then(|drawing_file| register(state, id, name, drawing_file, cutout.rig.kind()));
     if result.is_err()
         && let Err(err) = fs::remove_dir_all(&directory)
     {
@@ -156,7 +157,13 @@ fn write_assets(directory: &Path, bytes: &[u8], cutout: &ProcessedDrawing) -> Re
     Ok(drawing_file)
 }
 
-fn register(state: &AppState, id: String, name: String, drawing_file: &str) -> Result<Character> {
+fn register(
+    state: &AppState,
+    id: String,
+    name: String,
+    drawing_file: &str,
+    rig_type: &str,
+) -> Result<Character> {
     let mut conn = state
         .db
         .lock()
@@ -173,7 +180,7 @@ fn register(state: &AppState, id: String, name: String, drawing_file: &str) -> R
         .iter()
         .position(|occupied| !occupied)
         .map(|slot| slot as u8);
-    let character = Character::new(id, name, "wobble".to_owned(), slot, drawing_file);
+    let character = Character::new(id, name, rig_type.to_owned(), slot, drawing_file);
     tx.execute(
         "INSERT INTO characters (id, name, rig_type, drawing_file, slot) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![character.id, character.name, character.rig_type, drawing_file, character.slot],

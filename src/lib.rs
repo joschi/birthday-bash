@@ -23,7 +23,7 @@ use tower_http::services::ServeDir;
 mod character;
 mod drawing;
 mod pose;
-mod wobble;
+mod rig;
 
 pub use character::Character;
 pub use pose::{
@@ -88,7 +88,7 @@ struct AppState {
     config: AppConfig,
     db: Arc<Mutex<Connection>>,
     tx: broadcast::Sender<String>,
-    _pose_detector: Arc<dyn PoseDetector>,
+    pose_detector: Arc<dyn PoseDetector>,
     drawing_workers: Arc<Semaphore>,
 }
 
@@ -112,7 +112,7 @@ pub async fn build_app_with_assets(
         config,
         db: Arc::new(Mutex::new(conn)),
         tx,
-        _pose_detector: pose_detector,
+        pose_detector,
         drawing_workers: Arc::new(Semaphore::new(2)),
     };
 

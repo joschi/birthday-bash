@@ -26,6 +26,26 @@ pub struct PoseDetection {
     pub keypoints: [Keypoint; KEYPOINT_COUNT],
 }
 
+impl PoseDetection {
+    pub(super) fn is_confident(&self) -> bool {
+        (MIN_DETECTION_CONFIDENCE..=1.0).contains(&self.confidence)
+            && self.keypoints.iter().all(|point| {
+                point.x.is_finite()
+                    && point.y.is_finite()
+                    && (0.0..=1.0).contains(&point.confidence)
+            })
+            && self.has_confident_keypoints_in(|_| true)
+    }
+
+    pub(super) fn has_confident_keypoints_in(&self, includes: impl Fn(&Keypoint) -> bool) -> bool {
+        self.keypoints
+            .iter()
+            .filter(|point| point.confidence >= MIN_KEYPOINT_CONFIDENCE && includes(point))
+            .count()
+            >= MIN_VISIBLE_KEYPOINTS
+    }
+}
+
 /// Box edges in Drawing pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BoundingBox {
@@ -235,24 +255,13 @@ impl OrtPoseDetector {
                     confidence: value(start + 2),
                 }
             });
-            if bounds.left < bounds.right
-                && bounds.top < bounds.bottom
-                && keypoints.iter().all(|point| {
-                    point.x.is_finite()
-                        && point.y.is_finite()
-                        && (0.0..=1.0).contains(&point.confidence)
-                })
-                && keypoints
-                    .iter()
-                    .filter(|point| point.confidence >= MIN_KEYPOINT_CONFIDENCE)
-                    .count()
-                    >= MIN_VISIBLE_KEYPOINTS
-            {
-                best = Some(PoseDetection {
-                    bounds,
-                    confidence,
-                    keypoints,
-                });
+            let pose = PoseDetection {
+                bounds,
+                confidence,
+                keypoints,
+            };
+            if bounds.left < bounds.right && bounds.top < bounds.bottom && pose.is_confident() {
+                best = Some(pose);
             }
         }
         Ok(best)

@@ -3,7 +3,7 @@ export type ShowMode = 'dance_party' | 'birthday_bash' | 'rhyme_theater';
 export interface Character {
   id: string;
   name: string;
-  rig_type: 'wobble';
+  rig_type: 'wobble' | 'humanoid';
   slot: number | null;
   texture_url: string;
   rig_url: string;
@@ -12,6 +12,7 @@ export interface Character {
 export interface RoomState {
   show_mode: ShowMode;
   show_qr: boolean;
+  track_playing?: boolean;
   show_nameplates: boolean;
   join_url: string;
   pin_required: boolean;

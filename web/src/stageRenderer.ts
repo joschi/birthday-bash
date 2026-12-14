@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { type BvhMotion, loadBvhMotion, type MotionName } from './bvhMotion';
 import { loadStageCharacter, type StageCharacter } from './stageCharacter';
 import type { Character } from './types';
 
@@ -9,7 +10,11 @@ interface StageEntry {
 }
 
 export interface StageRendererHandle {
-  setCharacters: (characters: Character[], showNameplates: boolean) => void;
+  setCharacters: (
+    characters: Character[],
+    showNameplates: boolean,
+    trackPlaying?: boolean,
+  ) => void;
   dispose: () => void;
 }
 
@@ -37,7 +42,25 @@ export function createStageRenderer(
   scene.add(floor);
 
   const entries = new Map<string, StageEntry>();
+  const motionController = new AbortController();
+  const motion: Partial<Record<MotionName, BvhMotion>> = {};
+  const requested = new Set<MotionName>();
+  let trackPlaying = false;
   let showNameplates = true;
+
+  const requestMotion = (name: MotionName) => {
+    if (requested.has(name)) return;
+    requested.add(name);
+    void loadBvhMotion(name, motionController.signal)
+      .then((clip) => {
+        motion[name] = clip;
+      })
+      .catch((error) => {
+        requested.delete(name);
+        if (!motionController.signal.aborted) console.warn(error);
+      });
+  };
+
   const positionCharacter = ({ character, visual }: StageEntry) => {
     if (!visual || character.slot === null) return;
     const slot = character.slot;
@@ -86,15 +109,26 @@ export function createStageRenderer(
   const animate = (now: number) => {
     rafId = window.requestAnimationFrame(animate);
     for (const entry of entries.values()) {
-      entry.visual?.animate(now, entry.character.slot ?? 0);
+      entry.visual?.animate(
+        now,
+        entry.character.slot ?? 0,
+        motion,
+        trackPlaying,
+      );
     }
     renderer.render(scene, camera);
   };
   rafId = window.requestAnimationFrame(animate);
 
   return {
-    setCharacters(characters, nameplates) {
+    setCharacters(characters, nameplates, playing = false) {
       showNameplates = nameplates;
+      trackPlaying = playing;
+      if (characters.some(({ rig_type }) => rig_type === 'humanoid')) {
+        requestMotion('idle');
+        requestMotion('wave');
+        if (trackPlaying) requestMotion('dance');
+      }
       const active = new Set(characters.map(({ id }) => id));
       for (const entry of entries.values()) {
         if (!active.has(entry.character.id)) removeCharacter(entry);
@@ -130,6 +164,7 @@ export function createStageRenderer(
       }
     },
     dispose: () => {
+      motionController.abort();
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
       entries.forEach(removeCharacter);

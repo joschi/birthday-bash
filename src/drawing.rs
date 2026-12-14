@@ -9,7 +9,8 @@ use imageproc::distance_transform::Norm;
 use imageproc::morphology::{Mask, close, grayscale_close, grayscale_erode};
 use imageproc::region_labelling::{Connectivity, connected_components};
 
-use crate::wobble::WobbleRig;
+use crate::PoseDetector;
+use crate::rig::Rig;
 
 const MAX_SIDE: u32 = 1600;
 const PAPER: Luma<u8> = Luma([0]);
@@ -18,16 +19,25 @@ const INK: Luma<u8> = Luma([255]);
 pub(super) struct ProcessedDrawing {
     pub format: ImageFormat,
     pub texture: RgbaImage,
-    pub rig: WobbleRig,
+    pub rig: Rig,
 }
 
-pub(super) fn process(bytes: &[u8]) -> Option<ProcessedDrawing> {
+pub(super) fn process(bytes: &[u8], detector: &dyn PoseDetector) -> Option<ProcessedDrawing> {
     let (drawing, format) = decode(bytes)?;
+    let pose = match detector.detect(&DynamicImage::ImageRgba8(drawing.clone()).into_rgb8()) {
+        Ok(pose) => pose.filter(|pose| pose.is_confident()),
+        Err(error) => {
+            tracing::warn!(%error, "Could not detect a pose for the Drawing");
+            None
+        }
+    };
     let gray = DynamicImage::ImageRgba8(drawing.clone()).into_luma8();
-    let ink = threshold(&gray);
-    let mask = dominant_figure(&ink)?;
-    let texture = extract_texture(&drawing, &mask);
-    let rig = WobbleRig::from_texture(&texture)?;
+    let mask = pose
+        .as_ref()
+        .and_then(|_| dominant_figure(&threshold(&gray, 78, 3)))
+        .or_else(|| dominant_figure(&threshold(&gray, 50, 1)))?;
+    let (texture, origin) = extract_texture(&drawing, &mask);
+    let rig = Rig::from_texture(&texture, origin, pose.as_ref())?;
     Some(ProcessedDrawing {
         format,
         texture,
@@ -79,7 +89,7 @@ fn decode(bytes: &[u8]) -> Option<(RgbaImage, ImageFormat)> {
     ))
 }
 
-fn threshold(gray: &GrayImage) -> GrayImage {
+fn threshold(gray: &GrayImage, contrast: u16, min_close_radius: u8) -> GrayImage {
     let (width, height) = gray.dimensions();
     let side = width.max(height);
     let background_side = side.min(192);
@@ -99,13 +109,17 @@ fn threshold(gray: &GrayImage) -> GrayImage {
     let ink = GrayImage::from_fn(width, height, |x, y| {
         let light = u16::from(background.get_pixel(x, y)[0]);
         let pixel = u16::from(gray.get_pixel(x, y)[0]);
-        if (pixel * 2 < light && pixel + 16 < light) || pixel < dark_ink_limit {
+        if (pixel * 100 < light * contrast && pixel + 16 < light) || pixel < dark_ink_limit {
             INK
         } else {
             PAPER
         }
     });
-    close(&ink, Norm::LInf, (side / 400).clamp(1, 4) as u8)
+    close(
+        &ink,
+        Norm::LInf,
+        ((side / 400).min(4) as u8).max(min_close_radius),
+    )
 }
 
 fn shaded_paper_level(gray: &GrayImage) -> u8 {
@@ -182,7 +196,7 @@ fn dominant_figure(ink: &GrayImage) -> Option<GrayImage> {
     }))
 }
 
-fn extract_texture(drawing: &RgbaImage, mask: &GrayImage) -> RgbaImage {
+fn extract_texture(drawing: &RgbaImage, mask: &GrayImage) -> (RgbaImage, [u32; 2]) {
     let (mut left, mut top) = mask.dimensions();
     let (mut right, mut bottom) = (0, 0);
     for (x, y, _) in mask
@@ -197,9 +211,10 @@ fn extract_texture(drawing: &RgbaImage, mask: &GrayImage) -> RgbaImage {
     // A one-pixel transparent margin keeps the texture edge clear.
     left -= 1;
     top -= 1;
-    RgbaImage::from_fn(right - left + 2, bottom - top + 2, |x, y| {
+    let texture = RgbaImage::from_fn(right - left + 2, bottom - top + 2, |x, y| {
         let mut pixel = *drawing.get_pixel(x + left, y + top);
         pixel[3] = mask.get_pixel(x + left, y + top)[0];
         pixel
-    })
+    });
+    (texture, [left, top])
 }

@@ -8,6 +8,7 @@ to create `drawn_humanoid_pose.onnx` and enable humanoid pose detection.
 
 | Path | Source | Terms |
 | --- | --- | --- |
+| `motion/wave.bvh` | Original Birthday Bash wave. | CC0. |
 | `motion/meta-dab.bvh` | [Meta AnimatedDrawings dab](https://github.com/facebookresearch/AnimatedDrawings/blob/b859684857519c7424da51a0b0862fbd1fd258f4/examples/bvh/fair1/dab.bvh) | MIT. See [AnimatedDrawings license](motion/AnimatedDrawings-LICENSE.txt). |
 | `motion/dance.bvh` | CMU dance take 05_02. [Bruce Hahne's BVH conversion](https://github.com/una-dinosauria/cmu-mocap/blob/09a07f54f3bbb58797325f009282d0b2048a2871/data/005/05_02.bvh). | CMU Motion Capture Database terms. |
 | `motion/idle.bvh` | CMU idle take 140_06. [Bruce Hahne's BVH conversion](https://github.com/una-dinosauria/cmu-mocap/blob/09a07f54f3bbb58797325f009282d0b2048a2871/data/140/140_06.bvh). | CMU Motion Capture Database terms. |
@@ -23,7 +24,7 @@ projects. The motion data itself cannot be resold. See the [cgspeed release](htt
 and [conversion notes](motion/CMU-READMEFIRST.txt). The cgspeed clips
 start with a calibration frame in the T-pose.
 
-The original vectors and recordings in this bundle are dedicated to the public
+The original motion, vectors, and recordings in this bundle are dedicated to the public
 domain under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
 Run `python3 scripts/pose/render-instrumentals.py` with FFmpeg and libopus to
 regenerate the three instrumental recordings.
