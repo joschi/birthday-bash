@@ -52,8 +52,8 @@ export function createStageRenderer(
   let showNameplates = true;
   let hostSpotlight: string | null = null;
   let spotlightId: string | null = null;
-  let previousTurn: number | undefined;
-  let cueSpotlight: string | null = null;
+  let previousFrame: PerformanceFrame | null = null;
+  let cueCharacter: Character | undefined;
 
   const requestMotion = (name: MotionName) => {
     if (requested.has(name)) return;
@@ -118,21 +118,41 @@ export function createStageRenderer(
   resize();
   window.addEventListener('resize', resize);
 
-  const updateSpotlight = (turn?: number) => {
+  const updateSpotlight = (frame: PerformanceFrame | null) => {
+    const turn = frame?.cue?.turn;
+    const previousTurn =
+      frame?.track === previousFrame?.track
+        ? previousFrame?.cue?.turn
+        : undefined;
     if (turn === undefined) {
-      cueSpotlight = null;
+      cueCharacter = undefined;
     } else if (
       turn !== previousTurn ||
-      !cueSpotlight ||
-      !entries.has(cueSpotlight)
+      !cueCharacter ||
+      !entries.has(cueCharacter.id)
     ) {
       const occupied = [...entries.values()]
         .filter(({ visual }) => visual)
-        .sort((a, b) => (a.character.slot ?? 0) - (b.character.slot ?? 0));
-      cueSpotlight = occupied[turn % occupied.length]?.character.id ?? null;
+        .map(({ character }) => character)
+        .sort((a, b) => (a.slot ?? 0) - (b.slot ?? 0));
+      const lastSlot = cueCharacter?.slot;
+      let index = turn;
+      if (
+        previousTurn !== undefined &&
+        turn >= previousTurn &&
+        lastSlot != null
+      ) {
+        const successor = occupied.findIndex(
+          ({ slot }) => slot !== null && slot > lastSlot,
+        );
+        index = Math.max(0, successor) + Math.max(0, turn - previousTurn - 1);
+      }
+      cueCharacter = occupied.length
+        ? occupied[index % occupied.length]
+        : undefined;
     }
-    previousTurn = turn;
-    const next = hostSpotlight ?? cueSpotlight;
+    previousFrame = frame;
+    const next = hostSpotlight ?? cueCharacter?.id ?? null;
     if (next === spotlightId) return;
     spotlightId = next;
     spotlight.hidden = true;
@@ -144,7 +164,7 @@ export function createStageRenderer(
   const animate = (now: number) => {
     rafId = window.requestAnimationFrame(animate);
     const performance = performanceFrame();
-    updateSpotlight(performance?.cue?.turn);
+    updateSpotlight(performance);
     for (const entry of entries.values()) {
       entry.visual?.animate(
         now,

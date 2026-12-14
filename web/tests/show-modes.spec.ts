@@ -33,7 +33,9 @@ test('the Host directs three Show Modes on a live Stage', async ({
     };
     const animationFrame = window.requestAnimationFrame.bind(window);
     window.requestAnimationFrame = (callback) =>
-      animationFrame(() => callback(5000));
+      animationFrame(() =>
+        callback(Number(document.documentElement.dataset.frameTime ?? 0)),
+      );
   });
 
   await host.goto(`${server}/host`);
@@ -52,25 +54,36 @@ test('the Host directs three Show Modes on a live Stage', async ({
     stage.waitForResponse('**/assets/motion/idle.bvh'),
     stage.waitForResponse('**/assets/motion/wave.bvh'),
   ]);
+  const upload = player.waitForResponse('**/commit', { timeout: 10_000 });
   await player.getByRole('button', { name: 'Send to Stage' }).click();
-  expect((await lobbyMotion).every((response) => response.ok())).toBe(true);
+  expect((await (await upload).json()).rig_type).toBe('humanoid');
+  const clips = await lobbyMotion;
+  expect(clips.every((response) => response.ok())).toBe(true);
+  await Promise.all(clips.map((clip) => clip.finished()));
   await expect(stage.getByText('Dancer', { exact: true })).toBeVisible();
 
   const canvas = stage.getByTestId('stage-canvas');
-  const pose = () =>
+  const pose = (crop = [0, 1]) =>
     canvas.evaluate(
-      (el: HTMLCanvasElement) =>
-        new Promise<{ hash: number; width: number }>((resolve) => {
+      (el: HTMLCanvasElement, [from, to]) =>
+        new Promise<{
+          hash: number;
+          width: number;
+          top: number;
+          profile: number[];
+        }>((resolve) => {
           requestAnimationFrame(() => {
             const gl = el.getContext('webgl2');
             if (!gl) throw new Error('WebGL2 is unavailable');
             const { drawingBufferWidth: width, drawingBufferHeight: height } =
               gl;
-            const pixels = new Uint8Array(width * height * 4);
+            const start = Math.floor(width * from);
+            const columns = Math.ceil(width * to) - start;
+            const pixels = new Uint8Array(columns * height * 4);
             gl.readPixels(
+              start,
               0,
-              0,
-              width,
+              columns,
               height,
               gl.RGBA,
               gl.UNSIGNED_BYTE,
@@ -81,18 +94,28 @@ test('the Host directs three Show Modes on a live Stage', async ({
             let hash = 0;
             let left = width;
             let right = -1;
-            for (let pixel = 0; pixel < width * height; pixel++) {
+            let top = 0;
+            const profile: number[] = Array(columns).fill(0);
+            for (let pixel = 0; pixel < columns * height; pixel++) {
               const alpha = pixels[pixel * 4 + 3];
               hash = (Math.imul(hash, 31) + alpha) | 0;
               if (alpha >= 240) {
-                const x = pixel % width;
+                const x = pixel % columns;
+                top = Math.floor(pixel / columns);
+                profile[x]++;
                 left = Math.min(left, x);
                 right = Math.max(right, x);
               }
             }
-            resolve({ hash, width: Math.max(0, right - left + 1) });
+            resolve({
+              hash,
+              width: Math.max(0, right - left + 1),
+              top: top / height,
+              profile,
+            });
           });
         }),
+      crop,
     );
   const audio = stage.locator('html');
   const play = host.getByRole('button', { name: 'Play', exact: true });
@@ -104,10 +127,23 @@ test('the Host directs three Show Modes on a live Stage', async ({
   await play.click();
   expect((await dance).ok()).toBe(true);
   await expect(audio).toHaveAttribute('data-audio-starts', '1');
-  // Measure the pose width so vertical beat bounce cannot pass this check.
+  // Sum each column to measure shape changes during vertical beat bounce.
+  const idleArea = idle.profile.reduce((sum, height) => sum + height, 0);
   await expect
-    .poll(async () => Math.abs((await pose()).width - idle.width))
-    .toBeGreaterThan(2);
+    .poll(
+      async () => {
+        const current = await pose();
+        return (
+          current.profile.reduce(
+            (difference, height, x) =>
+              difference + Math.abs(height - idle.profile[x]),
+            0,
+          ) / idleArea
+        );
+      },
+      { timeout: 8500 },
+    )
+    .toBeGreaterThan(0.08);
   const lateStage = await context.newPage();
   const lateTrack = lateStage.waitForResponse('**/assets/music/dance.ogg');
   await lateStage.goto(`${server}/stage`);
@@ -118,7 +154,7 @@ test('the Host directs three Show Modes on a live Stage', async ({
   await lateStage.close();
   await pause.click();
   await expect(audio).toHaveAttribute('data-audio-stops', '1');
-  await expect.poll(pose).toEqual(idle);
+  await expect.poll(() => pose()).toEqual(idle);
 
   const mode = host.getByRole('combobox', { name: 'Show Mode', exact: true });
   await mode.selectOption('birthday_bash');
@@ -140,6 +176,47 @@ test('the Host directs three Show Modes on a live Stage', async ({
   await expect(stage.getByTestId('birthday-confetti')).toBeVisible();
   expect((await pose()).width).toBeGreaterThan(0);
 
+  const uploadStars = (from: number, to: number) =>
+    player.evaluate(
+      async ([from, to]) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 120;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Canvas 2D is unavailable');
+        ctx.fillStyle = 'white';
+        ctx.fillRect(0, 0, 120, 120);
+        ctx.fillStyle = 'black';
+        ctx.fillRect(42, 24, 36, 72);
+        const drawing = await new Promise<Blob>((resolve, reject) => {
+          canvas.toBlob((blob) =>
+            blob ? resolve(blob) : reject(new Error('PNG encoding failed')),
+          );
+        });
+        const slots = [];
+        for (let index = from; index <= to; index++) {
+          const body = new FormData();
+          body.append('name', `Star ${index}`);
+          body.append('drawing', drawing, 'drawing.png');
+          const response = await fetch('/api/characters', {
+            method: 'POST',
+            body,
+          });
+          if (!response.ok) throw new Error(await response.text());
+          slots.push((await response.json()).slot);
+        }
+        return slots;
+      },
+      [from, to],
+    );
+  expect(await uploadStars(2, 3)).toEqual([1, 2]);
+  await host
+    .getByRole('region', { name: 'Stage', exact: true })
+    .getByRole('listitem')
+    .filter({ hasText: 'Dancer' })
+    .getByRole('button', { name: 'Send Backstage' })
+    .click();
+  await expect(stage.getByText('Dancer', { exact: true })).toHaveCount(0);
+
   await pause.click();
   await mode.selectOption('rhyme_theater');
   await host
@@ -160,44 +237,46 @@ test('the Host directs three Show Modes on a live Stage', async ({
     '/assets/backdrops/dance.svg',
   );
 
-  const firstSpotlight = await stage
-    .getByTestId('stage-spotlight')
-    .getAttribute('style');
-  const uploads = await player.evaluate(async () => {
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 120;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas 2D is unavailable');
-    ctx.fillStyle = 'white';
-    ctx.fillRect(0, 0, 120, 120);
-    ctx.fillStyle = 'black';
-    ctx.fillRect(42, 24, 36, 72);
-    const drawing = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob((blob) =>
-        blob ? resolve(blob) : reject(new Error('PNG encoding failed')),
-      );
-    });
-    const slots = [];
-    for (let index = 2; index <= 10; index++) {
-      const body = new FormData();
-      body.append('name', `Star ${index}`);
-      body.append('drawing', drawing, 'drawing.png');
-      const response = await fetch('/api/characters', { method: 'POST', body });
-      if (!response.ok) throw new Error(await response.text());
-      slots.push((await response.json()).slot);
-    }
-    return slots;
-  });
-  expect(uploads).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
-  await expect(stage.getByText('Star 10', { exact: true })).toBeVisible();
-  await expect(stage.getByTestId('stage-count')).toHaveText('10/10 on Stage');
+  const spotlight = stage.getByTestId('stage-spotlight');
+  const star = (name: string) => stage.getByText(name, { exact: true });
+  const spotlightIsOn = async (name: string) => {
+    const left = await star(name).evaluate(
+      (el) => window.getComputedStyle(el).left,
+    );
+    await expect(spotlight).toHaveCSS('left', left);
+  };
+  await spotlightIsOn('Star 2');
   await expect(stage.getByText('How I wonder what you are')).toBeVisible({
     timeout: 8500,
   });
-  await expect(stage.getByTestId('stage-spotlight')).not.toHaveAttribute(
-    'style',
-    firstSpotlight ?? '',
-  );
+  await spotlightIsOn('Star 3');
+
+  await host
+    .getByRole('region', { name: 'Backstage' })
+    .getByRole('listitem')
+    .filter({ hasText: 'Dancer' })
+    .getByRole('button', { name: 'Bring on Stage' })
+    .click();
+  expect(await uploadStars(4, 10)).toEqual([3, 4, 5, 6, 7, 8, 9]);
+  await expect(star('Star 4')).toBeVisible();
+  await expect(star('Star 10')).toBeVisible();
+  await expect(stage.getByTestId('stage-count')).toHaveText('10/10 on Stage');
+
+  // Read slot 4 before and after the entrance timer advances.
+  const fourthSlot = () => pose([0.62, 0.75]);
+  const raised = await fourthSlot();
+  await stage.evaluate(() => {
+    document.documentElement.dataset.frameTime = String(
+      performance.now() + 1000,
+    );
+  });
+  await expect
+    .poll(async () => raised.top - (await fourthSlot()).top)
+    .toBeGreaterThan(0.06);
+  await expect(stage.getByText('Up above the world so high')).toBeVisible({
+    timeout: 8500,
+  });
+  await spotlightIsOn('Star 4');
   await expect(audio).toHaveAttribute('data-audio-starts', '3');
   await expect(audio).toHaveAttribute('data-audio-stops', '2');
   expect((await pose()).width).toBeGreaterThan(0);

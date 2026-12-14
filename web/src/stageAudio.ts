@@ -2,6 +2,7 @@ import {
   type PerformanceFrame,
   type PerformanceTrack,
   performanceTracks,
+  samplePerformance,
 } from './performanceTrack';
 import type { RoomState } from './types';
 
@@ -134,23 +135,9 @@ export function createStageAudio(reportError: (message: string) => void) {
       analyser.getFloatTimeDomainData(samples);
       let energy = 0;
       for (const sample of samples) energy += sample * sample;
-      const beat = ((elapsed % active.duration) * track.bpm) / 60;
-      const cues = track.cues;
-      let index = -1;
-      if (cues) {
-        while (index + 1 < cues.length && beat >= cues[index + 1].beat) index++;
-      }
-      const cue =
-        cues && index >= 0
-          ? {
-              caption: cues[index].caption,
-              turn: Math.floor(elapsed / active.duration) * cues.length + index,
-            }
-          : undefined;
       return {
         track,
-        beat,
-        cue,
+        ...samplePerformance(track, elapsed, active.duration),
         amplitude: Math.min(1, Math.sqrt(energy / samples.length) * 4),
       };
     },

@@ -999,15 +999,13 @@ async fn host_manages_the_stage_and_backstage_roster_live_and_across_restart() {
     let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
         .await
         .unwrap();
-    let mut room = async || {
-        let frame = tokio::time::timeout(std::time::Duration::from_secs(3), socket.next())
-            .await
+    assert_eq!(
+        next_room(&mut socket).await["characters"]
+            .as_array()
             .unwrap()
-            .unwrap()
-            .unwrap();
-        serde_json::from_str::<serde_json::Value>(frame.to_text().unwrap()).unwrap()["room"].clone()
-    };
-    assert_eq!(room().await["characters"].as_array().unwrap().len(), 10);
+            .len(),
+        10
+    );
     let action = |body| host_request(app.clone(), None, Some(body));
     assert_eq!(
         action(json!({"action": "bring_on_stage", "id": incoming["id"]}))
@@ -1023,7 +1021,7 @@ async fn host_manages_the_stage_and_backstage_roster_live_and_across_restart() {
         .status(),
         StatusCode::OK
     );
-    let stage = room().await;
+    let stage = next_room(&mut socket).await;
     assert_eq!(stage["active_stage_count"], 10);
     assert_eq!(stage["characters"][2]["id"], incoming["id"]);
     assert_eq!(stage["characters"][2]["slot"], 2);
@@ -1048,14 +1046,17 @@ async fn host_manages_the_stage_and_backstage_roster_live_and_across_restart() {
             .status(),
         StatusCode::OK
     );
-    assert_eq!(room().await["spotlight_character_id"], incoming["id"]);
+    assert_eq!(
+        next_room(&mut socket).await["spotlight_character_id"],
+        incoming["id"]
+    );
     assert_eq!(
         action(json!({"action": "send_backstage", "id": incoming["id"]}))
             .await
             .status(),
         StatusCode::OK
     );
-    let stage = room().await;
+    let stage = next_room(&mut socket).await;
     assert_eq!(stage["active_stage_count"], 9);
     assert!(stage["spotlight_character_id"].is_null());
     assert_eq!(
@@ -1064,7 +1065,10 @@ async fn host_manages_the_stage_and_backstage_roster_live_and_across_restart() {
             .status(),
         StatusCode::OK
     );
-    assert_eq!(room().await["characters"][2]["id"], outgoing["id"]);
+    assert_eq!(
+        next_room(&mut socket).await["characters"][2]["id"],
+        outgoing["id"]
+    );
 
     assert_eq!(
         action(json!({"action": "overlays", "show_qr": false, "show_nameplates": false}))
@@ -1072,7 +1076,7 @@ async fn host_manages_the_stage_and_backstage_roster_live_and_across_restart() {
             .status(),
         StatusCode::OK
     );
-    let stage = room().await;
+    let stage = next_room(&mut socket).await;
     assert_eq!(stage["show_qr"], false);
     assert_eq!(stage["show_nameplates"], false);
 
@@ -1080,7 +1084,7 @@ async fn host_manages_the_stage_and_backstage_roster_live_and_across_restart() {
         action(json!({"action": "clear_stage"})).await.status(),
         StatusCode::OK
     );
-    assert_eq!(room().await["characters"], json!([]));
+    assert_eq!(next_room(&mut socket).await["characters"], json!([]));
     let replay = post_json(
         app.clone(),
         &commit_path,
@@ -1107,14 +1111,14 @@ async fn host_manages_the_stage_and_backstage_roster_live_and_across_restart() {
     assert_eq!(response.status(), StatusCode::CREATED);
     let updated = json_body(response).await;
     assert_ne!(updated["texture_url"], incoming["texture_url"]);
-    assert_eq!(room().await["characters"], json!([]));
+    assert_eq!(next_room(&mut socket).await["characters"], json!([]));
     assert_eq!(
         action(json!({"action": "delete", "id": incoming["id"]}))
             .await
             .status(),
         StatusCode::OK
     );
-    assert_eq!(room().await["characters"], json!([]));
+    assert_eq!(next_room(&mut socket).await["characters"], json!([]));
     for version in [incoming, &updated] {
         for key in ["drawing_url", "texture_url", "rig_url"] {
             let path = version[key].as_str().unwrap();

@@ -75,7 +75,30 @@ export const performanceTracks: Record<Track, PerformanceTrack> = {
 
 export interface PerformanceFrame {
   track: PerformanceTrack;
+  amplitude: number;
   beat: number;
   cue?: { caption: string; turn: number };
-  amplitude: number;
+}
+
+export function samplePerformance(
+  track: PerformanceTrack,
+  elapsed: number,
+  duration: number,
+): Pick<PerformanceFrame, 'beat' | 'cue'> {
+  const beat = ((elapsed % duration) * track.bpm) / 60;
+  const cues = track.cues;
+  let index = -1;
+  if (cues) {
+    while (index + 1 < cues.length && beat >= cues[index + 1].beat) index++;
+  }
+  return {
+    beat,
+    cue:
+      cues && index >= 0
+        ? {
+            caption: cues[index].caption,
+            turn: Math.floor(elapsed / duration) * cues.length + index,
+          }
+        : undefined,
+  };
 }
