@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "biome check src tests",
     "lint:fix": "biome check --write src tests",
+    "pretest:e2e": "npm run build && cargo build --manifest-path ../Cargo.toml --bin birthday-bash",
     "test:e2e": "playwright test"
   },
   "dependencies": {

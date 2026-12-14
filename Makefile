@@ -1,6 +1,7 @@
 .PHONY: check check-fast lint test e2e hooks
 
-check: check-fast e2e
+check: check-fast
+	$(MAKE) e2e
 
 check-fast: lint test
 
