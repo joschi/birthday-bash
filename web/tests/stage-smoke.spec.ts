@@ -1,5 +1,6 @@
 import { devices, expect, test } from '@playwright/test';
 import type { Rig } from '../src/characterDeformer';
+import type { DrawingPreview } from '../src/drawingPreview';
 import type { Character, RoomState, ServerEvent } from '../src/types';
 import { humanoidRig } from './fixtures/humanoid-rig';
 
@@ -175,6 +176,14 @@ test('a Player can retry a blank Drawing and send a Character to a live Stage', 
   await expect(stage.getByText('Orbit', { exact: true })).toBeVisible();
   await expect.poll(readStage).not.toBe(emptyStage);
   expect(errors).toEqual([]);
+
+  await pickDrawing(true);
+  await page.getByRole('button', { name: 'Preview Drawing' }).click();
+  await expect(page.getByRole('status')).toContainText('Try again');
+  await expect(
+    page.getByRole('button', { name: 'Send to Stage' }),
+  ).toBeHidden();
+  await expect(stage.getByText('Orbit', { exact: true })).toBeVisible();
 });
 
 test('the Stage renders both Rig types and releases their WebGL resources', async ({
@@ -330,12 +339,14 @@ test.describe('phone preview', () => {
     const preview = page.getByLabel('Drawing preview', { exact: true });
     const rigType = page.getByLabel('Rig type', { exact: true });
     const name = page.getByLabel('Character name');
-    const pickDrawing = async () => {
+    const pickDrawing = async (): Promise<DrawingPreview> => {
+      const upload = page.waitForResponse('**/api/previews');
       await page
         .getByLabel('Take or choose a picture')
         .setInputFiles('../tests/fixtures/pose/non-humanoid.png');
       await page.getByRole('button', { name: 'Preview Drawing' }).tap();
       await expect(preview).toBeVisible();
+      return (await upload).json();
     };
     const publish = async (): Promise<Character> => {
       const saved = page.waitForResponse(
@@ -366,7 +377,15 @@ test.describe('phone preview', () => {
     await expect(preview).toHaveAttribute('width', initialHeight ?? '');
     await expect(preview).toHaveAttribute('height', initialWidth ?? '');
 
+    const reprocessed = page.waitForResponse((response) =>
+      /\/api\/previews\/[a-f0-9]{32}$/.test(response.url()),
+    );
     await page.getByLabel('Cutout sensitivity').fill('15');
+    const sensitivityResponse = await reprocessed;
+    expect(sensitivityResponse.ok()).toBe(true);
+    expect(sensitivityResponse.request().postDataJSON()).toMatchObject({
+      threshold_offset: 15,
+    });
     await expect(send).toBeEnabled();
     await rigType.selectOption('humanoid');
     await expect(send).toBeEnabled();
@@ -435,11 +454,31 @@ test.describe('phone preview', () => {
       0,
     );
 
-    await pickDrawing();
+    const wobble = await pickDrawing();
+    await preview.scrollIntoViewIfNeeded();
+    const wobbleBounds = await preview.boundingBox();
+    if (!wobbleBounds) throw new Error('Drawing preview is missing');
+    const [torsoX, torsoY] = wobble.bones[1].position;
+    const mouseX =
+      wobbleBounds.x +
+      (torsoX * wobbleBounds.width) /
+        Number(await preview.getAttribute('width'));
+    const mouseY =
+      wobbleBounds.y +
+      (torsoY * wobbleBounds.height) /
+        Number(await preview.getAttribute('height'));
+    await page.mouse.move(mouseX, mouseY);
+    await page.mouse.down();
+    await page.mouse.move(mouseX + 24, mouseY);
+    await page.mouse.up();
+    await expect(send).toBeEnabled();
     await page.getByRole('radio', { name: 'Create New Character' }).check();
     await name.fill('New Cake');
     const fresh = await publish();
     expect(fresh.id).not.toBe(updated.id);
+    const freshRig: Rig = await (await page.request.get(fresh.rig_url)).json();
+    expect(freshRig.bones[1].position[0]).toBeGreaterThan(torsoX + 10);
+    expect(freshRig.mesh.skin).toBeDefined();
     await expect(stage.getByText(fresh.name, { exact: true })).toBeVisible();
     await expect(stage.getByText(updated.name, { exact: true })).toBeVisible();
     expect(errors).toEqual([]);

@@ -7,6 +7,7 @@ interface StageEntry {
   character: Character;
   controller: AbortController;
   visual?: StageCharacter;
+  failed?: boolean;
 }
 
 export interface StageRendererHandle {
@@ -138,6 +139,7 @@ export function createStageRenderer(
         const existing = entries.get(character.id);
         if (
           existing &&
+          !existing.failed &&
           existing.character.rig_url === character.rig_url &&
           existing.character.texture_url === character.texture_url
         ) {
@@ -171,7 +173,11 @@ export function createStageRenderer(
           })
           .catch((error) => {
             if (!controller.signal.aborted) {
-              removeCharacter(entry);
+              if (entry.visual) {
+                entry.failed = true;
+              } else {
+                removeCharacter(entry);
+              }
               console.error('Could not show Character on Stage', error);
             }
           });

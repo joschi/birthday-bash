@@ -99,6 +99,51 @@ async function post<T>(
   return response.json();
 }
 
+function characterPublisher(signal: AbortSignal) {
+  let current = lastCharacter();
+  let pending: { payload: string; submission: string } | undefined;
+  return {
+    get current() {
+      return current;
+    },
+    async send(preview: DrawingPreview, name: string, update: boolean) {
+      const request = {
+        revision: preview.revision,
+        name,
+        target:
+          update && current
+            ? { id: current.id, edit_key: current.edit_key }
+            : undefined,
+      };
+      const payload = JSON.stringify(request);
+      if (pending?.payload !== payload) {
+        const bytes = crypto.getRandomValues(new Uint8Array(16));
+        const submission = Array.from(bytes, (byte) =>
+          byte.toString(16).padStart(2, '0'),
+        ).join('');
+        pending = { payload, submission };
+      }
+      const character = await post<Character & { edit_key: string }>(
+        `/api/previews/${preview.id}/commit`,
+        { ...request, submission: pending.submission },
+        signal,
+      );
+      pending = undefined;
+      current = {
+        id: character.id,
+        name: character.name,
+        edit_key: character.edit_key,
+      };
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(current));
+      } catch {
+        // Keep the current Character until this page closes.
+      }
+      return character;
+    },
+  };
+}
+
 function requireElement<T extends Element>(
   root: ParentNode,
   selector: string,
@@ -177,7 +222,7 @@ export function mountJoin(root: HTMLElement): () => void {
   const controller = new AbortController();
   const { signal } = controller;
 
-  let current = lastCharacter();
+  const publisher = characterPublisher(signal);
   let preview: DrawingPreview | undefined;
   let rotation = 0;
   let rigType: RigType | undefined;
@@ -189,7 +234,6 @@ export function mountJoin(root: HTMLElement): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let busy = false;
   let dirty = false;
-  let pendingCommit: { payload: string; submission: string } | undefined;
   const canvas = previewCanvas(
     requireElement(form, 'canvas'),
     signal,
@@ -212,8 +256,8 @@ export function mountJoin(root: HTMLElement): () => void {
   }
 
   function showChoice() {
-    choice.hidden = current === undefined;
-    update.checked = current !== undefined;
+    choice.hidden = publisher.current === undefined;
+    update.checked = publisher.current !== undefined;
   }
 
   function showError(error: unknown) {
@@ -264,6 +308,8 @@ export function mountJoin(root: HTMLElement): () => void {
       const file = data.get('drawing');
       if (!(file instanceof File) || !file.size) return;
       busy = true;
+      preview = undefined;
+      form.hidden = true;
       refreshControls();
       status.textContent = 'Preparing the Drawing…';
       try {
@@ -280,7 +326,7 @@ export function mountJoin(root: HTMLElement): () => void {
         nudges.humanoid = {};
         nudges.wobble = {};
         dirty = false;
-        name.value = current?.name ?? '';
+        name.value = publisher.current?.name ?? '';
         showChoice();
         upload.reset();
         status.textContent = 'Drag a joint to move it.';
@@ -343,38 +389,11 @@ export function mountJoin(root: HTMLElement): () => void {
       refreshControls();
       status.textContent = 'Sending the Character…';
       try {
-        const request = {
-          revision: preview.revision,
-          name: name.value,
-          target:
-            update.checked && current
-              ? { id: current.id, edit_key: current.edit_key }
-              : undefined,
-        };
-        const payload = JSON.stringify(request);
-        if (pendingCommit?.payload !== payload) {
-          const bytes = crypto.getRandomValues(new Uint8Array(16));
-          const submission = Array.from(bytes, (byte) =>
-            byte.toString(16).padStart(2, '0'),
-          ).join('');
-          pendingCommit = { payload, submission };
-        }
-        const character = await post<Character & { edit_key: string }>(
-          `/api/previews/${preview.id}/commit`,
-          { ...request, submission: pendingCommit.submission },
-          signal,
+        const character = await publisher.send(
+          preview,
+          name.value,
+          update.checked,
         );
-        pendingCommit = undefined;
-        current = {
-          id: character.id,
-          name: character.name,
-          edit_key: character.edit_key,
-        };
-        try {
-          localStorage.setItem(storageKey, JSON.stringify(current));
-        } catch {
-          // Keep the current Character until this page closes.
-        }
         showChoice();
         name.value = character.name;
         status.textContent =

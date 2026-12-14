@@ -12,10 +12,15 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::OwnedSemaphorePermit;
 
 use crate::drawing::{self, PreviewOptions, ProcessedDrawing};
+use crate::rig::RigKind;
 use crate::{AppState, ServerEvent, read_room_state};
 
 const RETRY: &str =
     "Try again. Put the Drawing on light paper, use dark lines, and take a clear picture.";
+pub(super) const DRAWING_JPEG: &str = "drawing.jpg";
+pub(super) const DRAWING_PNG: &str = "drawing.png";
+pub(super) const TEXTURE_FILE: &str = "cutout.png";
+pub(super) const RIG_FILE: &str = "rig.json";
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Character {
@@ -39,8 +44,8 @@ impl Character {
     ) -> Self {
         Self {
             drawing_url: format!("/characters/{asset_id}/{drawing_file}"),
-            texture_url: format!("/characters/{asset_id}/cutout.png"),
-            rig_url: format!("/characters/{asset_id}/rig.json"),
+            texture_url: format!("/characters/{asset_id}/{TEXTURE_FILE}"),
+            rig_url: format!("/characters/{asset_id}/{RIG_FILE}"),
             id,
             name,
             rig_type,
@@ -77,20 +82,24 @@ pub(super) async fn upload(
     let (bytes, name) = read_upload(form).await?;
     let character = tokio::task::spawn_blocking(move || {
         let _permit = permit;
+        let unreadable = (StatusCode::UNPROCESSABLE_ENTITY, RETRY);
+        let (drawing, format) = drawing::normalize(&bytes).ok_or(unreadable)?;
         let cutout = drawing::process(
-            &bytes,
+            drawing,
             state.pose_detector.as_ref(),
             &PreviewOptions::default(),
         )
-        .ok_or((StatusCode::UNPROCESSABLE_ENTITY, RETRY))?;
-        let drawing_file = drawing_file(cutout.format);
+        .ok_or(unreadable)?;
+        let drawing_file = drawing_file(format);
         persist(
             &state,
-            &name,
-            drawing_file,
-            cutout.rig.kind.as_str(),
-            None,
-            None,
+            Publication {
+                name,
+                drawing_file,
+                rig_kind: cutout.rig.kind,
+                target: None,
+                submission: None,
+            },
             |directory| {
                 fs::write(directory.join(drawing_file), &bytes)?;
                 write_rig(directory, &cutout)
@@ -160,16 +169,20 @@ pub(super) fn random_id() -> String {
     format!("{:032x}", rand::random::<u128>())
 }
 
+pub(super) fn is_asset_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 pub(super) fn drawing_file(format: ImageFormat) -> &'static str {
     match format {
-        ImageFormat::Jpeg => "drawing.jpg",
-        _ => "drawing.png",
+        ImageFormat::Jpeg => DRAWING_JPEG,
+        _ => DRAWING_PNG,
     }
 }
 
 pub(super) fn write_rig(directory: &Path, cutout: &ProcessedDrawing) -> Result<()> {
-    cutout.texture.save(directory.join("cutout.png"))?;
-    serde_json::to_writer(fs::File::create(directory.join("rig.json"))?, &cutout.rig)?;
+    cutout.texture.save(directory.join(TEXTURE_FILE))?;
+    serde_json::to_writer(fs::File::create(directory.join(RIG_FILE))?, &cutout.rig)?;
     Ok(())
 }
 
@@ -186,13 +199,22 @@ pub(super) struct SavedCharacter {
     edit_key: String,
 }
 
+pub(super) struct Publication {
+    pub name: String,
+    pub drawing_file: &'static str,
+    pub rig_kind: RigKind,
+    pub target: Option<EditTarget>,
+    pub submission: Option<String>,
+}
+
+enum Registration {
+    Published(SavedCharacter),
+    Replayed(SavedCharacter),
+}
+
 pub(super) fn persist(
     state: &AppState,
-    name: &str,
-    drawing_file: &str,
-    rig_type: &str,
-    target: Option<EditTarget>,
-    submission: Option<&str>,
+    publication: Publication,
     write_assets: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<SavedCharacter, UploadError> {
     let asset_id = random_id();
@@ -200,39 +222,36 @@ pub(super) fn persist(
     fs::create_dir(&directory).map_err(internal_error)?;
     let result = write_assets(&directory)
         .map_err(internal_error)
-        .and_then(|()| {
-            register(
-                state,
-                &asset_id,
-                character_name(name),
-                drawing_file,
-                rig_type,
-                target,
-                submission,
-            )
-        });
-    if !matches!(&result, Ok((_, true)))
+        .and_then(|()| register(state, &asset_id, publication));
+    if !matches!(&result, Ok(Registration::Published(_)))
         && let Err(err) = fs::remove_dir_all(&directory)
     {
         tracing::warn!(%err, "Could not remove incomplete Character assets");
     }
-    result.map(|(saved, _)| saved)
+    result.map(|result| match result {
+        Registration::Published(saved) | Registration::Replayed(saved) => saved,
+    })
 }
 
 fn register(
     state: &AppState,
     asset_id: &str,
-    name: String,
-    drawing_file: &str,
-    rig_type: &str,
-    target: Option<EditTarget>,
-    submission: Option<&str>,
-) -> Result<(SavedCharacter, bool), UploadError> {
+    publication: Publication,
+) -> Result<Registration, UploadError> {
+    let Publication {
+        name,
+        drawing_file,
+        rig_kind,
+        target,
+        submission,
+    } = publication;
+    let name = character_name(&name);
+    let rig_type = rig_kind.as_str();
     let mut conn = state.db.lock().map_err(internal_error)?;
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(internal_error)?;
-    if let Some(submission) = submission
+    if let Some(submission) = &submission
         && let Some(saved) = tx
             .query_row(
                 "SELECT response FROM preview_commits WHERE submission = ?1",
@@ -242,7 +261,9 @@ fn register(
             .optional()
             .map_err(internal_error)?
     {
-        return Ok((serde_json::from_str(&saved).map_err(internal_error)?, false));
+        return Ok(Registration::Replayed(
+            serde_json::from_str(&saved).map_err(internal_error)?,
+        ));
     }
     let (id, slot, edit_key) =
         if let Some(target) = target {
@@ -290,7 +311,7 @@ fn register(
     let event = serde_json::to_string(&ServerEvent::RoomState { room }).map_err(internal_error)?;
     tx.commit().map_err(internal_error)?;
     let _ = state.tx.send(event);
-    Ok((saved, true))
+    Ok(Registration::Published(saved))
 }
 
 fn free_slot(conn: &Connection) -> Result<Option<u8>> {

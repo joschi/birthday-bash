@@ -4,7 +4,6 @@ use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
 
-use crate::drawing::PreviewOptions;
 use crate::pose::Joint::{self, *};
 use crate::{Keypoint, PoseDetection};
 
@@ -103,14 +102,15 @@ impl Rig {
         texture: &RgbaImage,
         origin: [u32; 2],
         pose: Option<&PoseDetection>,
-        options: &PreviewOptions,
+        requested_kind: Option<RigKind>,
+        nudged_joints: &HashMap<String, [f64; 2]>,
     ) -> Option<Self> {
         let mut mesh = Mesh::from_texture(texture)?;
         let width = f64::from(texture.width());
         let height = f64::from(texture.height());
         let [left, top] = origin.map(f64::from);
         let nudge = |name, position| {
-            options.nudged_joints.get(name).map_or(position, |[x, y]| {
+            nudged_joints.get(name).map_or(position, |[x, y]| {
                 [
                     (x - left).clamp(0.0, width - 1.0),
                     (y - top).clamp(0.0, height - 1.0),
@@ -124,7 +124,7 @@ impl Rig {
                 (0.0..width).contains(&x) && (0.0..height).contains(&y)
             })
         });
-        let kind = options.rig_type.unwrap_or(if detected.is_some() {
+        let kind = requested_kind.unwrap_or(if detected.is_some() {
             RigKind::Humanoid
         } else {
             RigKind::Wobble
@@ -160,7 +160,7 @@ impl Rig {
         ];
         if bones
             .iter()
-            .any(|bone| options.nudged_joints.contains_key(bone.name))
+            .any(|bone| nudged_joints.contains_key(bone.name))
         {
             mesh.skin_wobble(bones.each_ref().map(|bone| bone.position));
         }

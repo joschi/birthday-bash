@@ -28,6 +28,7 @@ export function previewCanvas(
     | { pointer: number; index: number; start: Point; point: Point }
     | undefined;
   let enabled = false;
+  let handles: Point[] = [];
 
   const draw = () => {
     if (!texture || !canvas.clientWidth) return;
@@ -45,10 +46,32 @@ export function previewCanvas(
       ctx.lineTo(...position(index));
     }
     ctx.stroke();
+    handles = bones.map((_, index) => position(index));
+    const groups = new Map<string, number[]>();
+    for (const [index, [x, y]] of handles.entries()) {
+      const key = `${x}/${y}`;
+      const group = groups.get(key) ?? [];
+      group.push(index);
+      groups.set(key, group);
+    }
+    for (const group of groups.values()) {
+      if (group.length === 1) continue;
+      const radius = Math.min(14 * scale, canvas.width / 3, canvas.height / 3);
+      const [x, y] = handles[group[0]];
+      const centerX = Math.max(radius, Math.min(canvas.width - radius, x));
+      const centerY = Math.max(radius, Math.min(canvas.height - radius, y));
+      for (const [order, index] of group.entries()) {
+        const angle = (order * 2 * Math.PI) / group.length;
+        handles[index] = [
+          centerX + radius * Math.cos(angle),
+          centerY + radius * Math.sin(angle),
+        ];
+      }
+    }
     ctx.fillStyle = '#ffcb63';
-    for (const index of bones.keys()) {
+    for (const handle of handles) {
       ctx.beginPath();
-      ctx.arc(...position(index), 5 * scale, 0, 2 * Math.PI);
+      ctx.arc(...handle, 5 * scale, 0, 2 * Math.PI);
       ctx.fill();
       ctx.stroke();
     }
@@ -71,12 +94,7 @@ export function previewCanvas(
       const start = pointFromEvent(event);
       let distance = (22 * canvas.width) / canvas.clientWidth;
       let index = -1;
-      for (const [
-        candidate,
-        {
-          position: [x, y],
-        },
-      ] of bones.entries()) {
+      for (const [candidate, [x, y]] of handles.entries()) {
         const current = Math.hypot(x - start[0], y - start[1]);
         if (current < distance) {
           distance = current;
@@ -140,7 +158,7 @@ export function previewCanvas(
     },
     setEnabled(value: boolean) {
       enabled = value;
-      if (!enabled) {
+      if (!enabled && drag) {
         drag = undefined;
         draw();
       }

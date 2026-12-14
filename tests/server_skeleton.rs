@@ -273,8 +273,60 @@ async fn preview_reprocesses_cached_drawing_and_commits_each_submission_once() {
     )
     .await;
     assert_eq!(rejected.status(), StatusCode::NOT_FOUND);
-    let after: serde_json::Value = serde_json::from_slice(&get(app, "/api/room").await).unwrap();
+    let after: serde_json::Value =
+        serde_json::from_slice(&get(app.clone(), "/api/room").await).unwrap();
     assert_eq!(after, room);
+
+    let asset_url = saved["texture_url"].as_str().unwrap();
+    let replaced = post_json(
+        app,
+        &commit_path,
+        json!({
+            "revision": initial["revision"],
+            "submission": "cccccccccccccccccccccccccccccccc",
+            "name": "Changed Figure",
+            "target": { "id": saved["id"], "edit_key": saved["edit_key"] },
+        }),
+    )
+    .await;
+    assert_eq!(replaced.status(), StatusCode::CREATED);
+    let replacement = json_body(replaced).await;
+    let expired = std::fs::FileTimes::new()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(25 * 60 * 60));
+    for path in [
+        dir.path()
+            .join(asset_url.trim_start_matches('/'))
+            .parent()
+            .unwrap()
+            .to_path_buf(),
+        dir.path()
+            .join("previews")
+            .join(initial["id"].as_str().unwrap()),
+    ] {
+        std::fs::File::open(path)
+            .unwrap()
+            .set_times(expired)
+            .unwrap();
+    }
+
+    let app = build_test_app(dir.path(), join_url, None).await;
+    for url in [asset_url, initial["texture_url"].as_str().unwrap()] {
+        let response = app
+            .clone()
+            .oneshot(Request::get(url).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+    let room: serde_json::Value =
+        serde_json::from_slice(&get(app.clone(), "/api/room").await).unwrap();
+    assert_eq!(room["characters"][0]["id"], saved["id"]);
+    assert_eq!(room["characters"][0]["slot"], saved["slot"]);
+    assert_eq!(room["characters"][0]["name"], "Changed Figure");
+    assert_eq!(
+        get(app, replacement["texture_url"].as_str().unwrap()).await,
+        initial_png
+    );
 }
 
 #[tokio::test]

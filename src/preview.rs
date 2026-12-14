@@ -5,12 +5,14 @@ use std::path::Path;
 use anyhow::Result;
 use axum::Json;
 use axum::extract::{Multipart, Path as AxumPath, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
+use axum::response::IntoResponse;
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
 use crate::character::{
-    self, EditTarget, SavedCharacter, UploadError, drawing_permit, internal_error, random_id,
+    self, DRAWING_JPEG, DRAWING_PNG, EditTarget, Publication, RIG_FILE, SavedCharacter,
+    TEXTURE_FILE, UploadError, drawing_permit, internal_error, random_id,
 };
 use crate::drawing::{self, PreviewOptions};
 use crate::rig::{Bone, RigKind};
@@ -29,7 +31,6 @@ pub(super) struct Preview {
     id: String,
     revision: String,
     texture_url: String,
-    rig_url: String,
     rig_type: RigKind,
     bones: Vec<Bone>,
     origin: [u32; 2],
@@ -38,7 +39,6 @@ pub(super) struct Preview {
 
 #[derive(Serialize, Deserialize)]
 struct Revision {
-    jpeg: bool,
     rig_type: RigKind,
 }
 
@@ -50,14 +50,28 @@ pub(super) async fn upload(
     let (bytes, _) = character::read_upload(form).await?;
     let preview = tokio::task::spawn_blocking(move || {
         let _permit = permit;
+        let (drawing, format) = drawing::normalize(&bytes).ok_or(RETRY)?;
         let id = random_id();
         let directory = state.config.data_dir.join("previews").join(&id);
-        let preview = bake(&state, id, &bytes, &PreviewOptions::default())?;
-        if let Err(err) = fs::write(directory.join("drawing"), bytes) {
+        let cutout = drawing::process(
+            drawing.clone(),
+            state.pose_detector.as_ref(),
+            &PreviewOptions::default(),
+        )
+        .ok_or(RETRY)?;
+        fs::create_dir(&directory).map_err(internal_error)?;
+        let cache = || -> Result<()> {
+            fs::write(directory.join(character::drawing_file(format)), bytes)?;
+            drawing.save(directory.join("normalized.png"))?;
+            Ok(())
+        };
+        let result = cache()
+            .map_err(internal_error)
+            .and_then(|()| write_preview(&directory, id, cutout));
+        if result.is_err() {
             remove_failed_assets(&directory);
-            return Err(internal_error(err));
         }
-        Ok(preview)
+        result
     })
     .await
     .map_err(internal_error)??;
@@ -79,38 +93,46 @@ pub(super) async fn reprocess(
     let permit = drawing_permit(&state)?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        let bytes = fs::read(
-            state
-                .config
-                .data_dir
-                .join("previews")
-                .join(&id)
-                .join("drawing"),
-        )
-        .map_err(preview_io_error)?;
-        bake(&state, id, &bytes, &options).map(Json)
+        let draft = state.config.data_dir.join("previews").join(&id);
+        let drawing = image::ImageReader::open(draft.join("normalized.png"))
+            .map_err(preview_io_error)?
+            .decode()
+            .map_err(internal_error)?
+            .into_rgba8();
+        let cutout =
+            drawing::process(drawing, state.pose_detector.as_ref(), &options).ok_or(RETRY)?;
+        write_preview(&draft, id, cutout).map(Json)
     })
     .await
     .map_err(internal_error)?
 }
 
-fn bake(
-    state: &AppState,
-    id: String,
-    bytes: &[u8],
-    options: &PreviewOptions,
-) -> Result<Preview, UploadError> {
-    let cutout = drawing::process(bytes, state.pose_detector.as_ref(), options).ok_or(RETRY)?;
-    let revision = random_id();
-    let directory = state
+pub(super) async fn texture(
+    State(state): State<AppState>,
+    AxumPath((id, revision)): AxumPath<(String, String)>,
+) -> Result<impl IntoResponse, UploadError> {
+    validate_id(&id)?;
+    validate_id(&revision)?;
+    let path = state
         .config
         .data_dir
         .join("previews")
-        .join(&id)
-        .join(&revision);
-    fs::create_dir_all(&directory).map_err(internal_error)?;
+        .join(id)
+        .join(revision)
+        .join(TEXTURE_FILE);
+    let png = tokio::fs::read(path).await.map_err(preview_io_error)?;
+    Ok(([(header::CONTENT_TYPE, "image/png")], png))
+}
+
+fn write_preview(
+    draft: &Path,
+    id: String,
+    cutout: drawing::ProcessedDrawing,
+) -> Result<Preview, UploadError> {
+    let revision = random_id();
+    let directory = draft.join(&revision);
+    fs::create_dir(&directory).map_err(internal_error)?;
     let metadata = Revision {
-        jpeg: cutout.format == image::ImageFormat::Jpeg,
         rig_type: cutout.rig.kind,
     };
     let write = || -> Result<()> {
@@ -127,8 +149,7 @@ fn bake(
     }
 
     Ok(Preview {
-        texture_url: format!("/previews/{id}/{revision}/cutout.png"),
-        rig_url: format!("/previews/{id}/{revision}/rig.json"),
+        texture_url: format!("/previews/{id}/{revision}/{TEXTURE_FILE}"),
         id,
         revision,
         rig_type: metadata.rig_type,
@@ -161,22 +182,24 @@ pub(super) async fn commit(
             fs::File::open(revision.join("revision.json")).map_err(preview_io_error)?,
         )
         .map_err(internal_error)?;
-        let drawing_file = if metadata.jpeg {
-            "drawing.jpg"
+        let drawing_file = if draft.join(DRAWING_JPEG).is_file() {
+            DRAWING_JPEG
         } else {
-            "drawing.png"
+            DRAWING_PNG
         };
         character::persist(
             &state,
-            &commit.name,
-            drawing_file,
-            metadata.rig_type.as_str(),
-            commit.target,
-            Some(&format!("{id}/{}", commit.submission)),
+            Publication {
+                name: commit.name,
+                drawing_file,
+                rig_kind: metadata.rig_type,
+                target: commit.target,
+                submission: Some(format!("{id}/{}", commit.submission)),
+            },
             |directory| {
-                fs::hard_link(draft.join("drawing"), directory.join(drawing_file))?;
-                for file in ["cutout.png", "rig.json"] {
-                    fs::hard_link(revision.join(file), directory.join(file))?;
+                fs::copy(draft.join(drawing_file), directory.join(drawing_file))?;
+                for file in [TEXTURE_FILE, RIG_FILE] {
+                    fs::copy(revision.join(file), directory.join(file))?;
                 }
                 Ok(())
             },
@@ -188,7 +211,7 @@ pub(super) async fn commit(
 }
 
 fn validate_id(id: &str) -> Result<(), UploadError> {
-    if id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if character::is_asset_id(id) {
         Ok(())
     } else {
         Err(MISSING)

@@ -18,7 +18,6 @@ const PAPER: Luma<u8> = Luma([0]);
 const INK: Luma<u8> = Luma([255]);
 
 pub(super) struct ProcessedDrawing {
-    pub format: ImageFormat,
     pub texture: RgbaImage,
     pub rig: Rig,
     pub origin: [u32; 2],
@@ -35,11 +34,10 @@ pub(super) struct PreviewOptions {
 }
 
 pub(super) fn process(
-    bytes: &[u8],
+    drawing: RgbaImage,
     detector: &dyn PoseDetector,
     options: &PreviewOptions,
 ) -> Option<ProcessedDrawing> {
-    let (drawing, format) = decode(bytes)?;
     let drawing = match options.rotation_steps {
         1 => imageops::rotate90(&drawing),
         2 => imageops::rotate180(&drawing),
@@ -60,9 +58,14 @@ pub(super) fn process(
         .and_then(|_| dominant_figure(&threshold(&gray, contrast(78), 3)))
         .or_else(|| dominant_figure(&threshold(&gray, contrast(50), 1)))?;
     let (texture, origin) = extract_texture(&drawing, &mask);
-    let rig = Rig::from_texture(&texture, origin, pose.as_ref(), options)?;
+    let rig = Rig::from_texture(
+        &texture,
+        origin,
+        pose.as_ref(),
+        options.rig_type,
+        &options.nudged_joints,
+    )?;
     Some(ProcessedDrawing {
-        format,
         texture,
         rig,
         origin,
@@ -70,7 +73,7 @@ pub(super) fn process(
     })
 }
 
-fn decode(bytes: &[u8]) -> Option<(RgbaImage, ImageFormat)> {
+pub(super) fn normalize(bytes: &[u8]) -> Option<(RgbaImage, ImageFormat)> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;

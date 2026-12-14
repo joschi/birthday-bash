@@ -1,8 +1,11 @@
 //! Core server library for Birthday Bash.
 
+use std::collections::HashSet;
+use std::fs;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::Result;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -111,6 +114,9 @@ pub async fn build_app_with_assets(
     std::fs::create_dir_all(&characters_dir)?;
     let previews_dir = config.data_dir.join("previews");
     std::fs::create_dir_all(&previews_dir)?;
+    if let Err(err) = discard_stale_assets(&conn, &previews_dir, &characters_dir) {
+        tracing::warn!(%err, "Could not discard old preview or Character assets");
+    }
     let state = AppState {
         config,
         db: Arc::new(Mutex::new(conn)),
@@ -136,7 +142,10 @@ pub async fn build_app_with_assets(
         )
         .route("/api/previews/{id}", post(preview::reprocess))
         .route("/api/previews/{id}/commit", post(preview::commit))
-        .nest_service("/previews", ServeDir::new(previews_dir))
+        .route(
+            "/previews/{id}/{revision}/cutout.png",
+            get(preview::texture),
+        )
         .route("/api/qr.svg", get(get_qr_svg))
         .route("/ws", get(ws_upgrade))
         .route("/assets/{*file}", get(serve_asset_file))
@@ -218,6 +227,40 @@ fn init_db(db_path: &Path) -> Result<Connection> {
         }
     }
     Ok(conn)
+}
+
+fn discard_stale_assets(conn: &Connection, previews: &Path, characters: &Path) -> Result<()> {
+    let active_assets = conn
+        .prepare("SELECT COALESCE(asset_id, id) FROM characters")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<HashSet<_>>>()?;
+    let minimum_age = Duration::from_secs(24 * 60 * 60);
+    for (directory, is_preview) in [(previews, true), (characters, false)] {
+        for entry in fs::read_dir(directory)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(id) = name.to_str() else { continue };
+            if !character::is_asset_id(id)
+                || !entry.file_type()?.is_dir()
+                || (!is_preview && active_assets.contains(id))
+                || !entry
+                    .metadata()?
+                    .modified()?
+                    .elapsed()
+                    .is_ok_and(|age| age >= minimum_age)
+            {
+                continue;
+            }
+            fs::remove_dir_all(entry.path())?;
+            if is_preview {
+                conn.execute(
+                    "DELETE FROM preview_commits WHERE substr(submission, 1, 32) = ?1",
+                    [id],
+                )?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn read_room_state(conn: &Connection, config: &AppConfig) -> Result<RoomState> {
