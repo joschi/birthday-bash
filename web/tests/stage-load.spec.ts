@@ -24,7 +24,11 @@ test('ten Characters animate across every active Show Mode', async ({
   const errors: string[] = [];
   stage.on('pageerror', (error) => errors.push(error.message));
   stage.on('console', (message) => {
-    if (message.type() === 'error') {
+    if (
+      message.type() === 'error' ||
+      (message.type() === 'warning' &&
+        /BVH|Could not load.+motion/.test(message.text()))
+    ) {
       errors.push(`${message.text()} ${message.location().url}`.trim());
     }
   });
@@ -77,6 +81,7 @@ test('ten Characters animate across every active Show Mode', async ({
       rig_type: rigType,
     });
   }
+  const wave = stage.waitForResponse('**/assets/motion/wave.bvh');
   await stage.goto(`${server}/stage`);
   await stage
     .getByRole('button', { name: 'Start Stage & Audio', exact: true })
@@ -151,16 +156,32 @@ test('ten Characters animate across every active Show Mode', async ({
     );
 
   const modes = [
-    ['dance_party', 'dance', 'dance'],
-    ['birthday_bash', 'happy-birthday', 'birthday'],
-    ['rhyme_theater', 'twinkle', 'rhyme'],
+    ['dance_party', 'dance', 'dance', 'dance', stage.locator('.stage-lights')],
+    [
+      'birthday_bash',
+      'happy-birthday',
+      'birthday',
+      'cheer',
+      stage.getByTestId('birthday-confetti'),
+    ],
+    [
+      'rhyme_theater',
+      'twinkle',
+      'rhyme',
+      'wave',
+      stage.getByText('Twinkle, twinkle, little star', { exact: true }),
+    ],
   ] as const;
-  for (const [mode, track, backdrop] of modes) {
+  for (const [mode, track, backdrop, clip, cue] of modes) {
     await test.step(mode, async () => {
       await host
         .getByRole('combobox', { name: 'Show Mode', exact: true })
         .selectOption(mode);
       const audio = stage.waitForResponse(`**/assets/music/${track}.ogg`);
+      const motion =
+        clip === 'wave'
+          ? wave
+          : stage.waitForResponse(`**/assets/motion/${clip}.bvh`);
       await host.getByRole('button', { name: 'Play', exact: true }).click();
       expect((await audio).ok()).toBe(true);
       await expect(stage.getByTestId('stage-backdrop')).toHaveAttribute(
@@ -168,6 +189,10 @@ test('ten Characters animate across every active Show Mode', async ({
         `/assets/backdrops/${backdrop}.svg`,
       );
       await stage.bringToFront();
+      const motionResponse = await motion;
+      expect(motionResponse.ok()).toBe(true);
+      expect(await motionResponse.finished()).toBeNull();
+      await expect(cue).toBeVisible();
 
       const baseline = await profiles();
       expect(baseline).toHaveLength(10);
@@ -178,6 +203,8 @@ test('ten Characters animate across every active Show Mode', async ({
       await expect
         .poll(async () => {
           const current = await profiles();
+          expect(current).toHaveLength(10);
+          expect(Math.min(...current.map(area))).toBeGreaterThan(50);
           for (const [index, before] of baseline.entries()) {
             if (
               current[index].reduce(
@@ -220,7 +247,7 @@ test('ten Characters animate across every active Show Mode', async ({
         console.log(
           `${mode}: ${fps.toFixed(1)} fps, p95 frame interval ${p95.toFixed(1)} ms`,
         );
-        expect(fps).toBeGreaterThanOrEqual(55);
+        expect(fps).toBeGreaterThanOrEqual(59);
         expect(p95).toBeLessThanOrEqual(25);
       }
       await host.getByRole('button', { name: 'Pause', exact: true }).click();

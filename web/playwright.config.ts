@@ -11,6 +11,15 @@ function stageReady(urlVariable: string): RegExp {
   );
 }
 
+function stageServer(urlVariable: string) {
+  return {
+    command: 'node tests/serve-e2e.mjs',
+    wait: { stdout: stageReady(urlVariable) },
+    gracefulShutdown: { signal: 'SIGTERM' as const, timeout: 2000 },
+    timeout: 30_000,
+  };
+}
+
 export default defineConfig({
   testDir: './tests',
   outputDir: `test-results/${process.pid}`,
@@ -35,14 +44,7 @@ export default defineConfig({
     },
   ],
   webServer: [
-    {
-      command: 'node tests/serve-e2e.mjs',
-      wait: {
-        stdout: stageReady('playwright_test_base_url'),
-      },
-      gracefulShutdown: { signal: 'SIGTERM', timeout: 2000 },
-      timeout: 30_000,
-    },
+    stageServer('playwright_test_base_url'),
     {
       command: 'node tests/serve-e2e.mjs --pin',
       wait: {
@@ -51,21 +53,7 @@ export default defineConfig({
       gracefulShutdown: { signal: 'SIGTERM', timeout: 2000 },
       timeout: 30_000,
     },
-    {
-      command: 'node tests/serve-e2e.mjs',
-      wait: {
-        stdout: stageReady('birthday_bash_show_url'),
-      },
-      gracefulShutdown: { signal: 'SIGTERM', timeout: 2000 },
-      timeout: 30_000,
-    },
-    {
-      command: 'node tests/serve-e2e.mjs',
-      wait: {
-        stdout: stageReady('birthday_bash_load_url'),
-      },
-      gracefulShutdown: { signal: 'SIGTERM', timeout: 2000 },
-      timeout: 30_000,
-    },
+    stageServer('birthday_bash_show_url'),
+    stageServer('birthday_bash_load_url'),
   ],
 });

@@ -171,19 +171,19 @@ fn upload_drawing_to(
     path: &str,
     drawing: &[u8],
 ) -> impl Future<Output = axum::response::Response> {
+    let request = drawing_upload(path, drawing);
+    async move { app.oneshot(request).await.unwrap() }
+}
+
+fn drawing_upload(path: &str, drawing: &[u8]) -> Request<Body> {
     let mut body = b"--drawing\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\nDancing Cake\r\n--drawing\r\nContent-Disposition: form-data; name=\"drawing\"; filename=\"drawing.png\"\r\nContent-Type: image/png\r\n\r\n".to_vec();
     body.extend_from_slice(drawing);
     body.extend_from_slice(b"\r\n--drawing--\r\n");
-    async move {
-        app.oneshot(
-            Request::post(path)
-                .header("content-type", "multipart/form-data; boundary=drawing")
-                .body(Body::from(body))
-                .unwrap(),
-        )
-        .await
+    Request::post(path)
+        .header("host", "localhost")
+        .header("content-type", "multipart/form-data; boundary=drawing")
+        .body(Body::from(body))
         .unwrap()
-    }
 }
 
 async fn post_json(app: Router, path: &str, body: serde_json::Value) -> axum::response::Response {
@@ -1266,7 +1266,8 @@ async fn check_ten_previews(
 ) -> anyhow::Result<()> {
     use std::time::{Duration, Instant};
 
-    use futures_util::future::join_all;
+    use futures_util::stream::FuturesUnordered;
+    use hyper_util::rt::TokioIo;
     use serde_json::json;
 
     let dir = TempDir::new()?;
@@ -1285,22 +1286,39 @@ async fn check_ten_previews(
     let (mut stage, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws")).await?;
     assert_eq!(next_room(&mut stage).await["track_playing"], false);
 
-    let upright = include_bytes!("fixtures/pose/upright.jpg");
-    let cake = include_bytes!("fixtures/pose/non-humanoid.png");
+    let upright: &[u8] = include_bytes!("fixtures/pose/upright.jpg");
+    let cake: &[u8] = include_bytes!("fixtures/pose/non-humanoid.png");
     let start = Instant::now();
-    let uploads = join_all((0..10).map(|index| {
-        let app = app.clone();
-        async move {
-            let drawing: &[u8] = if expect_humanoid && index % 2 == 0 {
-                upright
+    let mut uploads = (0..10)
+        .map(|index| async move {
+            let (drawing, rig_type) = if expect_humanoid && index % 2 == 0 {
+                (upright, "humanoid")
             } else {
-                cake
+                (cake, "wobble")
             };
-            let response = upload_drawing_to(app, "/api/previews", drawing).await;
-            (response, start.elapsed())
-        }
-    }));
-    tokio::pin!(uploads);
+            let socket = tokio::net::TcpStream::connect(addr).await?;
+            let (mut client, connection) =
+                hyper::client::conn::http1::handshake(TokioIo::new(socket)).await?;
+            tokio::spawn(connection);
+            let response = client
+                .send_request(drawing_upload("/api/previews", drawing))
+                .await?;
+            let (parts, body) = response.into_parts();
+            let body = body.collect().await?.to_bytes();
+            let response = axum::response::Response::from_parts(parts, Body::from(body));
+            Ok::<_, anyhow::Error>((index, rig_type, response, start.elapsed()))
+        })
+        .collect::<FuturesUnordered<_>>();
+    // Wait for the first preview so the Stage check runs after inference has started.
+    let first = tokio::time::timeout(Duration::from_secs(60), uploads.next())
+        .await?
+        .unwrap()?;
+    let (_, _, first_response, _) = &first;
+    assert_eq!(first_response.status(), StatusCode::CREATED);
+
+    let remaining = uploads.collect::<Vec<_>>();
+    tokio::pin!(remaining);
+    let update_start = Instant::now();
     let update = async {
         let response = host_request(
             app.clone(),
@@ -1315,15 +1333,22 @@ async fn check_ten_previews(
     };
     tokio::select! {
         biased;
-        _ = &mut uploads => panic!("Stage did not receive the update during the upload batch"),
+        _ = &mut remaining => panic!("Stage did not receive the update during the upload batch"),
         result = tokio::time::timeout(Duration::from_secs(1), update) => {
             result.expect("Stage update took more than one second under load");
         }
     }
-    eprintln!("Stage update during ten uploads: {:?}", start.elapsed());
-    let responses = tokio::time::timeout(Duration::from_secs(60), uploads).await?;
-    let mut slots = Vec::new();
-    for (index, (response, elapsed)) in responses.into_iter().enumerate() {
+    eprintln!(
+        "Stage update during ten uploads: {:?}",
+        update_start.elapsed()
+    );
+    let mut responses = tokio::time::timeout(Duration::from_secs(60), remaining)
+        .await?
+        .into_iter()
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    responses.push(first);
+    responses.sort_unstable_by_key(|(index, ..)| *index);
+    for (index, rig_type, response, elapsed) in responses {
         eprintln!("Drawing {} preview: {elapsed:?}", index + 1);
         assert_eq!(
             response.status(),
@@ -1332,11 +1357,6 @@ async fn check_ten_previews(
             index + 1
         );
         let preview = json_body(response).await;
-        let rig_type = if expect_humanoid && index % 2 == 0 {
-            "humanoid"
-        } else {
-            "wobble"
-        };
         assert_eq!(preview["rig_type"], rig_type);
         let response = post_json(
             app.clone(),
@@ -1350,12 +1370,11 @@ async fn check_ten_previews(
         .await;
         assert_eq!(response.status(), StatusCode::CREATED);
         let saved = json_body(response).await;
-        slots.push(saved["slot"].as_u64().unwrap());
+        assert_eq!(saved["slot"], index);
         let room = next_room(&mut stage).await;
         assert_eq!(room["track_playing"], true);
         assert_eq!(room["active_stage_count"], index + 1);
     }
-    assert_eq!(slots, (0..10).collect::<Vec<_>>());
     server.abort();
     Ok(())
 }
