@@ -163,12 +163,20 @@ async fn websocket_sends_initial_room_state_on_connect() {
 }
 
 fn upload_drawing(app: Router, drawing: &[u8]) -> impl Future<Output = axum::response::Response> {
+    upload_drawing_to(app, "/api/characters", drawing)
+}
+
+fn upload_drawing_to(
+    app: Router,
+    path: &str,
+    drawing: &[u8],
+) -> impl Future<Output = axum::response::Response> {
     let mut body = b"--drawing\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\nDancing Cake\r\n--drawing\r\nContent-Disposition: form-data; name=\"drawing\"; filename=\"drawing.png\"\r\nContent-Type: image/png\r\n\r\n".to_vec();
     body.extend_from_slice(drawing);
     body.extend_from_slice(b"\r\n--drawing--\r\n");
     async move {
         app.oneshot(
-            Request::post("/api/characters")
+            Request::post(path)
                 .header("content-type", "multipart/form-data; boundary=drawing")
                 .body(Body::from(body))
                 .unwrap(),
@@ -176,6 +184,97 @@ fn upload_drawing(app: Router, drawing: &[u8]) -> impl Future<Output = axum::res
         .await
         .unwrap()
     }
+}
+
+async fn post_json(app: Router, path: &str, body: serde_json::Value) -> axum::response::Response {
+    app.oneshot(
+        Request::post(path)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap(),
+    )
+    .await
+    .unwrap()
+}
+
+async fn json_body(response: axum::response::Response) -> serde_json::Value {
+    serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap()
+}
+
+#[tokio::test]
+async fn preview_reprocesses_cached_drawing_and_commits_each_submission_once() {
+    use image::{GrayImage, ImageFormat, Luma};
+    use serde_json::json;
+
+    let drawing = GrayImage::from_fn(160, 120, |x, y| {
+        let level = match (x, y) {
+            (30..=69, 25..=95) => 0,
+            (70..=89, 55..=59) => 150,
+            _ => 255,
+        };
+        Luma([level])
+    });
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    drawing.write_to(&mut bytes, ImageFormat::Png).unwrap();
+    let dir = TempDir::new().unwrap();
+    let join_url = "http://127.0.0.1:8080/join";
+    let app = build_test_app(dir.path(), join_url, None).await;
+    let response = upload_drawing_to(app.clone(), "/api/previews", bytes.get_ref()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let initial = json_body(response).await;
+    let initial_png = get(app.clone(), initial["texture_url"].as_str().unwrap()).await;
+    let initial_cutout = image::load_from_memory(&initial_png).unwrap();
+    let draft_path = format!("/api/previews/{}", initial["id"].as_str().unwrap());
+    let commit_path = format!("{draft_path}/commit");
+    drop(app);
+
+    let app = build_test_app(dir.path(), join_url, None).await;
+    let response = post_json(app.clone(), &draft_path, json!({ "threshold_offset": 30 })).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let preview = json_body(response).await;
+    let preview_png = get(app.clone(), preview["texture_url"].as_str().unwrap()).await;
+    let preview_cutout = image::load_from_memory(&preview_png).unwrap();
+    assert!(preview_cutout.width() > initial_cutout.width() + 10);
+    let room: serde_json::Value =
+        serde_json::from_slice(&get(app.clone(), "/api/room").await).unwrap();
+    assert_eq!(room["characters"], json!([]));
+
+    let submission = json!({
+        "revision": preview["revision"],
+        "submission": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "name": "Paper Figure",
+    });
+    let (first, retry) = tokio::join!(
+        post_json(app.clone(), &commit_path, submission.clone()),
+        post_json(app.clone(), &commit_path, submission)
+    );
+    assert_eq!(first.status(), StatusCode::CREATED);
+    assert_eq!(retry.status(), StatusCode::CREATED);
+    let saved = json_body(first).await;
+    assert_eq!(saved, json_body(retry).await);
+    let room: serde_json::Value =
+        serde_json::from_slice(&get(app.clone(), "/api/room").await).unwrap();
+    assert_eq!(room["active_stage_count"], 1);
+    assert!(room["characters"][0].get("edit_key").is_none());
+    assert_eq!(
+        get(app.clone(), saved["texture_url"].as_str().unwrap()).await,
+        preview_png
+    );
+
+    let rejected = post_json(
+        app.clone(),
+        &commit_path,
+        json!({
+            "revision": initial["revision"],
+            "submission": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "name": "Other Character",
+            "target": { "id": saved["id"], "edit_key": "wrong" },
+        }),
+    )
+    .await;
+    assert_eq!(rejected.status(), StatusCode::NOT_FOUND);
+    let after: serde_json::Value = serde_json::from_slice(&get(app, "/api/room").await).unwrap();
+    assert_eq!(after, room);
 }
 
 #[tokio::test]

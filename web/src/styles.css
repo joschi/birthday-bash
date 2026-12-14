@@ -140,6 +140,7 @@ body,
 }
 
 .join-form input,
+.join-form select,
 .join-form button {
   min-height: 44px;
   max-width: 100%;
@@ -147,6 +148,7 @@ body,
 }
 
 .join-form input[type="text"],
+.join-form select,
 .join-form button {
   border: 1px solid #49527c;
   border-radius: 8px;
@@ -165,9 +167,48 @@ body,
   cursor: wait;
 }
 
-.join-form [role="status"] {
-  margin: 0;
+.join-form [hidden],
+.join-form[hidden] {
+  display: none;
+}
+
+.join-status {
+  margin: 12px 0 0;
   min-height: 1.5em;
+}
+
+.join-preview {
+  margin-top: 20px;
+}
+
+.drawing-preview {
+  display: block;
+  justify-self: center;
+  width: min(100%, calc(min(46vh, 360px) * var(--preview-aspect, 1)));
+  height: auto;
+  background:
+    repeating-conic-gradient(#bbc4d7 0% 25%, #f6f7fb 0% 50%) 0 0 / 20px 20px;
+  border-radius: 6px;
+  touch-action: none;
+}
+
+.preview-controls,
+.character-choice {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.character-choice label {
+  display: flex;
+  align-items: center;
+}
+
+.character-choice legend {
+  padding: 0;
 }
 
 .stage-nameplate {

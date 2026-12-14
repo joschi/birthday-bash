@@ -136,20 +136,34 @@ export function createStageRenderer(
 
       for (const character of characters) {
         const existing = entries.get(character.id);
-        if (existing) {
+        if (
+          existing &&
+          existing.character.rig_url === character.rig_url &&
+          existing.character.texture_url === character.texture_url
+        ) {
           existing.character = character;
           positionCharacter(existing);
           continue;
         }
         const controller = new AbortController();
-        const entry: StageEntry = { character, controller };
+        existing?.controller.abort();
+        const entry: StageEntry = {
+          character,
+          controller,
+          visual: existing?.visual,
+        };
         entries.set(character.id, entry);
-        void loadStageCharacter(character, controller.signal)
+        void loadStageCharacter(
+          character,
+          controller.signal,
+          existing === undefined,
+        )
           .then((visual) => {
             if (controller.signal.aborted) {
               visual.dispose();
               return;
             }
+            entry.visual?.dispose();
             entry.visual = visual;
             scene.add(visual.group);
             canvas.parentElement?.append(visual.label);
@@ -157,7 +171,7 @@ export function createStageRenderer(
           })
           .catch((error) => {
             if (!controller.signal.aborted) {
-              entries.delete(character.id);
+              removeCharacter(entry);
               console.error('Could not show Character on Stage', error);
             }
           });

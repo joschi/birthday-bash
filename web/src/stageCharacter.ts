@@ -11,6 +11,7 @@ import type { Character } from './types';
 export async function loadStageCharacter(
   character: Character,
   signal: AbortSignal,
+  enter: boolean,
   deformer: CharacterDeformer = new GpuLbsDeformer(),
 ) {
   const response = await fetch(character.rig_url, { signal });
@@ -48,7 +49,7 @@ export async function loadStageCharacter(
       trackPlaying: boolean,
     ) {
       const elapsed = Math.max(0, (now - born) / 1000);
-      const pop = Math.max(0, 1 - elapsed / 0.55);
+      const pop = enter ? Math.max(0, 1 - elapsed / 0.55) : 0;
       if (character.rig_type === 'humanoid') {
         turns.fill(undefined);
         if (trackPlaying && motion.dance) {

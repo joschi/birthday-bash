@@ -1,3 +1,9 @@
+import {
+  type DrawingPreview,
+  type Point,
+  previewCanvas,
+  type RigType,
+} from './drawingPreview';
 import type { Character } from './types';
 
 const maxSide = 1600;
@@ -52,6 +58,56 @@ async function normalizeDrawing(file: File): Promise<Blob> {
   }
 }
 
+interface EditTarget {
+  id: string;
+  edit_key: string;
+  name: string;
+}
+
+const storageKey = 'birthday-bash.character';
+
+function lastCharacter(): EditTarget | undefined {
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null');
+    if (
+      typeof saved?.id === 'string' &&
+      typeof saved.edit_key === 'string' &&
+      typeof saved.name === 'string'
+    )
+      return saved;
+  } catch {
+    // The browser can block local storage.
+  }
+}
+
+async function post<T>(
+  url: string,
+  body: FormData | object,
+  signal: AbortSignal,
+): Promise<T> {
+  const response = await fetch(url, {
+    method: 'POST',
+    ...(body instanceof FormData
+      ? { body }
+      : {
+          body: JSON.stringify(body),
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    signal,
+  });
+  if (!response.ok) throw new Error((await response.text()) || retry);
+  return response.json();
+}
+
+function requireElement<T extends Element>(
+  root: ParentNode,
+  selector: string,
+): T {
+  const element = root.querySelector<T>(selector);
+  if (!element) throw new Error('Join form is missing a control');
+  return element;
+}
+
 export function mountJoin(root: HTMLElement): () => void {
   root.innerHTML = `
     <main class="panel-shell">
@@ -63,58 +119,280 @@ export function mountJoin(root: HTMLElement): () => void {
             Take or choose a picture
             <input name="drawing" type="file" accept="image/*,.heic,.heif" capture="environment" required>
           </label>
-          <label>
-            Character name (optional)
-            <input name="name" type="text" maxlength="40">
-          </label>
-          <button type="submit">Send to Stage</button>
-          <p role="status"></p>
+          <button type="submit">Preview Drawing</button>
         </form>
+        <form class="join-form join-preview" hidden>
+          <canvas class="drawing-preview" aria-label="Drawing preview"></canvas>
+          <fieldset class="preview-controls">
+            <label>
+              Character name (optional)
+              <input name="name" type="text" maxlength="40">
+            </label>
+            <button type="button" class="rotate-preview">Rotate 90°</button>
+            <label>
+              Cutout sensitivity
+              <input name="sensitivity" type="range" min="-30" max="30" value="0">
+            </label>
+            <label for="preview-rig">Rig type</label>
+            <select id="preview-rig" name="rig">
+              <option value="humanoid">Humanoid Rig</option>
+              <option value="wobble">Wobble Rig</option>
+            </select>
+          </fieldset>
+          <fieldset class="character-choice" hidden>
+            <legend>Send this Drawing</legend>
+            <label><input type="radio" name="action" value="update"> Update My Character</label>
+            <label><input type="radio" name="action" value="create" checked> Create New Character</label>
+          </fieldset>
+          <button type="button" class="retry-preview" hidden>Retry Preview</button>
+          <button type="submit">Send to Stage</button>
+        </form>
+        <p class="join-status" role="status"></p>
       </div>
     </main>
   `;
 
-  const form = root.querySelector<HTMLFormElement>('form');
-  const status = root.querySelector<HTMLElement>('[role="status"]');
-  const button = root.querySelector<HTMLButtonElement>('button');
-  if (!form || !status || !button) throw new Error('Join form is missing');
+  const upload = requireElement<HTMLFormElement>(root, 'form');
+  const uploadButton = requireElement<HTMLButtonElement>(upload, 'button');
+  const form = requireElement<HTMLFormElement>(root, '.join-preview');
+  const controls = requireElement<HTMLFieldSetElement>(
+    form,
+    '.preview-controls',
+  );
+  const choice = requireElement<HTMLFieldSetElement>(form, '.character-choice');
+  const name = requireElement<HTMLInputElement>(form, '[name="name"]');
+  const rig = requireElement<HTMLSelectElement>(form, '[name="rig"]');
+  const sensitivity = requireElement<HTMLInputElement>(
+    form,
+    '[name="sensitivity"]',
+  );
+  const rotate = requireElement<HTMLButtonElement>(form, '.rotate-preview');
+  const retryPreview = requireElement<HTMLButtonElement>(
+    form,
+    '.retry-preview',
+  );
+  const send = requireElement<HTMLButtonElement>(form, '[type="submit"]');
+  const update = requireElement<HTMLInputElement>(choice, '[value="update"]');
+  const status = requireElement<HTMLElement>(root, '[role="status"]');
   const controller = new AbortController();
+  const { signal } = controller;
+
+  let current = lastCharacter();
+  let preview: DrawingPreview | undefined;
+  let rotation = 0;
+  let rigType: RigType | undefined;
+  let renderedRotation = 0;
+  const nudges: Record<RigType, Record<string, Point>> = {
+    humanoid: {},
+    wobble: {},
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let busy = false;
+  let dirty = false;
+  let pendingCommit: { payload: string; submission: string } | undefined;
+  const canvas = previewCanvas(
+    requireElement(form, 'canvas'),
+    signal,
+    (joint, point) => {
+      if (!preview) return;
+      rigType ??= preview.rig_type;
+      const [x, y] = preview.origin;
+      nudges[rigType][joint] = [x + point[0], y + point[1]];
+      void bake();
+    },
+  );
+
+  function refreshControls() {
+    controls.disabled = busy;
+    choice.disabled = busy;
+    uploadButton.disabled = busy || timer !== undefined;
+    send.disabled = busy || dirty;
+    retryPreview.hidden = busy || !dirty || timer !== undefined;
+    canvas.setEnabled(!busy && !dirty);
+  }
+
+  function showChoice() {
+    choice.hidden = current === undefined;
+    update.checked = current !== undefined;
+  }
+
+  function showError(error: unknown) {
+    if (!signal.aborted) {
+      status.textContent = error instanceof Error ? error.message : retry;
+    }
+  }
+
+  async function bake() {
+    if (!preview || busy) return;
+    clearTimeout(timer);
+    timer = undefined;
+    busy = true;
+    dirty = true;
+    refreshControls();
+    status.textContent = 'Updating the preview…';
+    try {
+      const updated = await post<DrawingPreview>(
+        `/api/previews/${preview.id}`,
+        {
+          rotation_steps: rotation,
+          threshold_offset: sensitivity.valueAsNumber,
+          rig_type: rigType,
+          nudged_joints: rigType && nudges[rigType],
+        },
+        signal,
+      );
+      await canvas.show(updated);
+      preview = updated;
+      rig.value = updated.rig_type;
+      renderedRotation = rotation;
+      dirty = false;
+      status.textContent = '';
+    } catch (error) {
+      showError(error);
+    } finally {
+      busy = false;
+      refreshControls();
+    }
+  }
+
+  upload.addEventListener(
+    'submit',
+    async (event) => {
+      event.preventDefault();
+      if (busy) return;
+      const data = new FormData(upload);
+      const file = data.get('drawing');
+      if (!(file instanceof File) || !file.size) return;
+      busy = true;
+      refreshControls();
+      status.textContent = 'Preparing the Drawing…';
+      try {
+        data.set('drawing', await normalizeDrawing(file), 'drawing.jpg');
+        const draft = await post<DrawingPreview>('/api/previews', data, signal);
+        await canvas.show(draft);
+        form.hidden = false;
+        preview = draft;
+        rotation = 0;
+        renderedRotation = 0;
+        sensitivity.value = '0';
+        rigType = undefined;
+        rig.value = preview.rig_type;
+        nudges.humanoid = {};
+        nudges.wobble = {};
+        dirty = false;
+        name.value = current?.name ?? '';
+        showChoice();
+        upload.reset();
+        status.textContent = 'Drag a joint to move it.';
+      } catch (error) {
+        showError(error);
+      } finally {
+        busy = false;
+        refreshControls();
+      }
+    },
+    { signal },
+  );
+
+  rotate.addEventListener(
+    'click',
+    () => {
+      if (!preview) return;
+      const [width, height] = preview.drawing_size;
+      const currentHeight =
+        (rotation - renderedRotation) % 2 === 0 ? height : width;
+      for (const points of Object.values(nudges)) {
+        for (const [joint, [x, y]] of Object.entries(points)) {
+          points[joint] = [currentHeight - 1 - y, x];
+        }
+      }
+      rotation = (rotation + 1) % 4;
+      void bake();
+    },
+    { signal },
+  );
+
+  sensitivity.addEventListener(
+    'input',
+    () => {
+      clearTimeout(timer);
+      dirty = true;
+      timer = setTimeout(() => void bake(), 180);
+      refreshControls();
+    },
+    { signal },
+  );
+
+  rig.addEventListener(
+    'change',
+    () => {
+      rigType = rig.value as RigType;
+      void bake();
+    },
+    { signal },
+  );
+
+  retryPreview.addEventListener('click', () => void bake(), { signal });
+
   form.addEventListener(
     'submit',
     async (event) => {
       event.preventDefault();
-      if (button.disabled) return;
-      const upload = new FormData(form);
-      const file = upload.get('drawing');
-      if (!(file instanceof File) || !file.size) return;
-      button.disabled = true;
-      status.textContent = 'Preparing the Drawing…';
+      if (busy || dirty || !preview) return;
+      busy = true;
+      refreshControls();
+      status.textContent = 'Sending the Character…';
       try {
-        upload.set('drawing', await normalizeDrawing(file), 'drawing.jpg');
-        status.textContent = 'Sending the Drawing…';
-        const response = await fetch('/api/characters', {
-          method: 'POST',
-          body: upload,
-          signal: controller.signal,
-        });
-        if (!response.ok) {
-          status.textContent = (await response.text()) || retry;
-          return;
+        const request = {
+          revision: preview.revision,
+          name: name.value,
+          target:
+            update.checked && current
+              ? { id: current.id, edit_key: current.edit_key }
+              : undefined,
+        };
+        const payload = JSON.stringify(request);
+        if (pendingCommit?.payload !== payload) {
+          const bytes = crypto.getRandomValues(new Uint8Array(16));
+          const submission = Array.from(bytes, (byte) =>
+            byte.toString(16).padStart(2, '0'),
+          ).join('');
+          pendingCommit = { payload, submission };
         }
-        const character: Character = await response.json();
+        const character = await post<Character & { edit_key: string }>(
+          `/api/previews/${preview.id}/commit`,
+          { ...request, submission: pendingCommit.submission },
+          signal,
+        );
+        pendingCommit = undefined;
+        current = {
+          id: character.id,
+          name: character.name,
+          edit_key: character.edit_key,
+        };
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(current));
+        } catch {
+          // Keep the current Character until this page closes.
+        }
+        showChoice();
+        name.value = character.name;
         status.textContent =
           character.slot === null
-            ? `${character.name} is saved Backstage. The Stage is full.`
+            ? `${character.name} is saved Backstage.`
             : `${character.name} is on Stage.`;
-        form.reset();
-      } catch {
-        status.textContent = retry;
+      } catch (error) {
+        showError(error);
       } finally {
-        button.disabled = false;
+        busy = false;
+        refreshControls();
       }
     },
-    { signal: controller.signal },
+    { signal },
   );
 
-  return () => controller.abort();
+  return () => {
+    clearTimeout(timer);
+    controller.abort();
+  };
 }

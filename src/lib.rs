@@ -23,6 +23,7 @@ use tower_http::services::ServeDir;
 mod character;
 mod drawing;
 mod pose;
+mod preview;
 mod rig;
 
 pub use character::Character;
@@ -108,6 +109,8 @@ pub async fn build_app_with_assets(
     let (tx, _) = broadcast::channel(64);
     let characters_dir = config.data_dir.join("characters");
     std::fs::create_dir_all(&characters_dir)?;
+    let previews_dir = config.data_dir.join("previews");
+    std::fs::create_dir_all(&previews_dir)?;
     let state = AppState {
         config,
         db: Arc::new(Mutex::new(conn)),
@@ -127,6 +130,13 @@ pub async fn build_app_with_assets(
             post(character::upload).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
         )
         .nest_service("/characters", ServeDir::new(characters_dir))
+        .route(
+            "/api/previews",
+            post(preview::upload).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
+        )
+        .route("/api/previews/{id}", post(preview::reprocess))
+        .route("/api/previews/{id}/commit", post(preview::commit))
+        .nest_service("/previews", ServeDir::new(previews_dir))
         .route("/api/qr.svg", get(get_qr_svg))
         .route("/ws", get(ws_upgrade))
         .route("/assets/{*file}", get(serve_asset_file))
@@ -184,11 +194,29 @@ fn init_db(db_path: &Path) -> Result<Connection> {
             name TEXT NOT NULL,
             rig_type TEXT NOT NULL,
             drawing_file TEXT NOT NULL,
+            asset_id TEXT,
+            edit_key TEXT,
             slot INTEGER UNIQUE CHECK (slot BETWEEN 0 AND 9),
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS preview_commits (
+            submission TEXT PRIMARY KEY NOT NULL,
+            response TEXT NOT NULL
         );",
     )?;
+    let columns = conn
+        .prepare("PRAGMA table_info(characters)")?
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for column in ["asset_id", "edit_key"] {
+        if !columns.iter().any(|name| name == column) {
+            conn.execute(
+                &format!("ALTER TABLE characters ADD COLUMN {column} TEXT"),
+                [],
+            )?;
+        }
+    }
     Ok(conn)
 }
 

@@ -1,20 +1,39 @@
 use std::collections::HashMap;
 
 use image::RgbaImage;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
 
+use crate::drawing::PreviewOptions;
 use crate::pose::Joint::{self, *};
 use crate::{Keypoint, PoseDetection};
 
 #[derive(Serialize)]
 pub(super) struct Rig {
-    bones: Vec<Bone>,
+    #[serde(skip)]
+    pub kind: RigKind,
+    pub bones: Vec<Bone>,
     mesh: Mesh,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum RigKind {
+    Humanoid,
+    Wobble,
+}
+
+impl RigKind {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::Humanoid => "humanoid",
+            Self::Wobble => "wobble",
+        }
+    }
+}
+
 #[derive(Serialize)]
-struct Bone {
+pub(super) struct Bone {
     name: &'static str,
     parent: Option<usize>,
     position: [f64; 2],
@@ -58,63 +77,98 @@ const JOINTS: [(&str, Option<Joint>); 17] = [
     ("right_ankle", Some(RightKnee)),
 ];
 
+// COCO joint positions as fractions of the cutout width and height.
+const DEFAULT_HUMANOID: [[f64; 2]; 17] = [
+    [0.50, 0.13],
+    [0.55, 0.10],
+    [0.45, 0.10],
+    [0.61, 0.13],
+    [0.39, 0.13],
+    [0.64, 0.28],
+    [0.36, 0.28],
+    [0.76, 0.42],
+    [0.24, 0.42],
+    [0.87, 0.55],
+    [0.13, 0.55],
+    [0.61, 0.53],
+    [0.39, 0.53],
+    [0.65, 0.74],
+    [0.35, 0.74],
+    [0.69, 0.94],
+    [0.31, 0.94],
+];
+
 impl Rig {
     pub(super) fn from_texture(
         texture: &RgbaImage,
         origin: [u32; 2],
         pose: Option<&PoseDetection>,
+        options: &PreviewOptions,
     ) -> Option<Self> {
         let mut mesh = Mesh::from_texture(texture)?;
-        if let Some(pose) = pose {
-            let to_texture = |point: &Keypoint| {
+        let width = f64::from(texture.width());
+        let height = f64::from(texture.height());
+        let [left, top] = origin.map(f64::from);
+        let nudge = |name, position| {
+            options.nudged_joints.get(name).map_or(position, |[x, y]| {
                 [
-                    f64::from(point.x) - f64::from(origin[0]),
-                    f64::from(point.y) - f64::from(origin[1]),
+                    (x - left).clamp(0.0, width - 1.0),
+                    (y - top).clamp(0.0, height - 1.0),
                 ]
-            };
-            if pose.has_confident_keypoints_in(|point| {
+            })
+        };
+        let to_texture = |point: &Keypoint| [f64::from(point.x) - left, f64::from(point.y) - top];
+        let detected = pose.filter(|pose| {
+            pose.has_confident_keypoints_in(|point| {
                 let [x, y] = to_texture(point);
-                (0.0..f64::from(texture.width())).contains(&x)
-                    && (0.0..f64::from(texture.height())).contains(&y)
-            }) {
-                let joints = pose.keypoints.map(|point| to_texture(&point));
-                mesh.skin_humanoid(&joints);
-                let bones = JOINTS
-                    .into_iter()
-                    .zip(joints)
-                    .map(|((name, parent), position)| Bone {
-                        name,
-                        parent: parent.map(|joint| joint as usize),
-                        position,
-                    })
-                    .collect();
-                return Some(Self { bones, mesh });
-            }
+                (0.0..width).contains(&x) && (0.0..height).contains(&y)
+            })
+        });
+        let kind = options.rig_type.unwrap_or(if detected.is_some() {
+            RigKind::Humanoid
+        } else {
+            RigKind::Wobble
+        });
+        if kind == RigKind::Humanoid {
+            let defaults = detected.map_or_else(
+                || DEFAULT_HUMANOID.map(|[x, y]| [x * width, y * height]),
+                |pose| pose.keypoints.each_ref().map(to_texture),
+            );
+            let joints = std::array::from_fn(|index| nudge(JOINTS[index].0, defaults[index]));
+            mesh.skin_humanoid(&joints);
+            let bones = JOINTS
+                .into_iter()
+                .zip(joints)
+                .map(|((name, parent), position)| Bone {
+                    name,
+                    parent: parent.map(|joint| joint as usize),
+                    position,
+                })
+                .collect();
+            return Some(Self { kind, bones, mesh });
         }
 
-        let center_x = f64::from(texture.width()) / 2.0;
-        let height = f64::from(texture.height() - 2);
         let bone = |name, parent, fraction| Bone {
             name,
             parent,
-            position: [center_x, 1.0 + height * fraction],
+            position: nudge(name, [width / 2.0, 1.0 + (height - 2.0) * fraction]),
         };
+        let bones = [
+            bone("root", None, 1.0),
+            bone("torso", Some(0), 0.5),
+            bone("head", Some(1), 0.15),
+        ];
+        if bones
+            .iter()
+            .any(|bone| options.nudged_joints.contains_key(bone.name))
+        {
+            mesh.skin_wobble(bones.each_ref().map(|bone| bone.position));
+        }
         Some(Self {
-            bones: vec![
-                bone("root", None, 1.0),
-                bone("torso", Some(0), 0.5),
-                bone("head", Some(1), 0.15),
-            ],
+            kind,
+            bones: Vec::from(bones),
             mesh,
         })
-    }
-
-    pub(super) fn kind(&self) -> &'static str {
-        if self.mesh.skin.is_empty() {
-            "wobble"
-        } else {
-            "humanoid"
-        }
     }
 }
 
@@ -186,7 +240,7 @@ const SEGMENTS: [Segment; 17] = {
 };
 
 fn nearest_segment(
-    [x, y]: [f64; 2],
+    point: [f64; 2],
     joints: &[[f64; 2]; 17],
     layer: Option<Layer>,
 ) -> (Segment, f64) {
@@ -194,13 +248,7 @@ fn nearest_segment(
         .into_iter()
         .filter(|segment| layer.is_none_or(|layer| segment.layer == layer))
         .map(|segment| {
-            let [ax, ay] = joints[segment.start];
-            let [bx, by] = joints[segment.end];
-            let (dx, dy) = (bx - ax, by - ay);
-            let length_squared = dx * dx + dy * dy;
-            let fraction =
-                (((x - ax) * dx + (y - ay) * dy) / length_squared.max(1.0)).clamp(0.0, 1.0);
-            let distance = (x - ax - fraction * dx).powi(2) + (y - ay - fraction * dy).powi(2);
+            let (distance, fraction) = project(point, joints[segment.start], joints[segment.end]);
             (distance, segment, fraction)
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -208,7 +256,35 @@ fn nearest_segment(
         .expect("Humanoid Rig has segments")
 }
 
+fn project([x, y]: [f64; 2], [ax, ay]: [f64; 2], [bx, by]: [f64; 2]) -> (f64, f64) {
+    let (dx, dy) = (bx - ax, by - ay);
+    let length_squared = dx * dx + dy * dy;
+    let fraction = (((x - ax) * dx + (y - ay) * dy) / length_squared.max(1.0)).clamp(0.0, 1.0);
+    let distance = (x - ax - fraction * dx).powi(2) + (y - ay - fraction * dy).powi(2);
+    (distance, fraction)
+}
+
 impl Mesh {
+    fn skin_wobble(&mut self, [root, torso, head]: [[f64; 2]; 3]) {
+        self.skin = self
+            .vertices
+            .iter()
+            .map(|&vertex| {
+                let lower = project(vertex, root, torso);
+                let upper = project(vertex, torso, head);
+                let (joints, fraction) = if lower.0 <= upper.0 {
+                    ([0, 1], lower.1)
+                } else {
+                    ([1, 2], upper.1)
+                };
+                VertexSkin {
+                    joints,
+                    weights: [1.0 - fraction, fraction],
+                }
+            })
+            .collect();
+    }
+
     fn skin_humanoid(&mut self, joints: &[[f64; 2]; 17]) {
         let vertices = std::mem::take(&mut self.vertices);
         let mut layered_indices = HashMap::new();
