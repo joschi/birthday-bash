@@ -773,3 +773,256 @@ async fn low_confidence_keypoints_select_the_wobble_rig() -> anyhow::Result<()> 
     assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     Ok(())
 }
+
+#[tokio::test]
+async fn host_pin_controls_access_to_the_roster_and_stage_actions() {
+    use serde_json::json;
+
+    let dir = TempDir::new().unwrap();
+    let join_url = "http://127.0.0.1:8080/join";
+    let app = build_test_app(dir.path(), join_url, Some("0123")).await;
+    assert_eq!(
+        host_request(app.clone(), None, None).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        host_request(
+            app.clone(),
+            Some("0123"),
+            Some(json!({"action": "clear_stage"}))
+        )
+        .await
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let response = post_json(app.clone(), "/api/host/session", json!({"pin": "1234"})).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let response = post_json(app.clone(), "/api/host/session", json!({"pin": "0123"})).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let session = json_body(response).await;
+    let token = session["token"].as_str().unwrap();
+    assert_eq!(
+        host_request(app.clone(), Some(token), None).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        host_request(app, Some(token), Some(json!({"action": "clear_stage"})))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let restarted = build_test_app(dir.path(), join_url, Some("0123")).await;
+    assert_eq!(
+        host_request(restarted, Some(token), None).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let open = build_test_app(dir.path(), join_url, None).await;
+    assert_eq!(
+        host_request(open, None, Some(json!({"action": "clear_stage"})))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+}
+
+async fn host_request(
+    app: Router,
+    token: Option<&str>,
+    action: Option<serde_json::Value>,
+) -> axum::response::Response {
+    let mut request = match action {
+        Some(action) => Request::post("/api/host")
+            .header("content-type", "application/json")
+            .body(Body::from(action.to_string())),
+        None => Request::get("/api/host").body(Body::empty()),
+    }
+    .unwrap();
+    if let Some(token) = token {
+        request.headers_mut().insert(
+            axum::http::header::AUTHORIZATION,
+            format!("Bearer {token}").parse().unwrap(),
+        );
+    }
+    app.oneshot(request).await.unwrap()
+}
+
+#[tokio::test]
+async fn host_manages_the_stage_and_backstage_roster_live_and_across_restart() {
+    use serde_json::json;
+
+    let dir = TempDir::new().unwrap();
+    let join_url = "http://127.0.0.1:8080/join";
+    let app = build_test_app(dir.path(), join_url, None).await;
+    let drawing = shadowed_paper(true);
+    let response = upload_drawing_to(app.clone(), "/api/previews", &drawing).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let preview = json_body(response).await;
+    let commit_path = format!("/api/previews/{}/commit", preview["id"].as_str().unwrap());
+
+    let mut characters = Vec::new();
+    for index in 0..11 {
+        let response = post_json(
+            app.clone(),
+            &commit_path,
+            json!({
+                "revision": preview["revision"],
+                "submission": format!("{index:032x}"),
+                "name": format!("Character {index}"),
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let saved = json_body(response).await;
+        assert_eq!(
+            saved["slot"],
+            if index < 10 {
+                json!(index)
+            } else {
+                json!(null)
+            }
+        );
+        characters.push(saved);
+    }
+    let incoming = &characters[10];
+    let outgoing = &characters[2];
+    let roster = json_body(host_request(app.clone(), None, None).await).await;
+    assert_eq!(roster["characters"].as_array().unwrap().len(), 11);
+    assert_eq!(roster["characters"][10]["id"], incoming["id"]);
+    assert!(roster["characters"][10].get("edit_key").is_none());
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(axum::serve(listener, app.clone()).into_future());
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
+        .await
+        .unwrap();
+    let mut room = async || {
+        let frame = tokio::time::timeout(std::time::Duration::from_secs(3), socket.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        serde_json::from_str::<serde_json::Value>(frame.to_text().unwrap()).unwrap()["room"].clone()
+    };
+    assert_eq!(room().await["characters"].as_array().unwrap().len(), 10);
+    let action = |body| host_request(app.clone(), None, Some(body));
+    assert_eq!(
+        action(json!({"action": "bring_on_stage", "id": incoming["id"]}))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        action(
+            json!({"action": "bring_on_stage", "id": incoming["id"], "replace_id": outgoing["id"]})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let stage = room().await;
+    assert_eq!(stage["active_stage_count"], 10);
+    assert_eq!(stage["characters"][2]["id"], incoming["id"]);
+    assert_eq!(stage["characters"][2]["slot"], 2);
+
+    assert_eq!(
+        action(json!({"action": "spotlight", "id": incoming["id"]}))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(room().await["spotlight_character_id"], incoming["id"]);
+    assert_eq!(
+        action(json!({"action": "send_backstage", "id": incoming["id"]}))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let stage = room().await;
+    assert_eq!(stage["active_stage_count"], 9);
+    assert!(stage["spotlight_character_id"].is_null());
+    assert_eq!(
+        action(json!({"action": "bring_on_stage", "id": outgoing["id"]}))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(room().await["characters"][2]["id"], outgoing["id"]);
+
+    assert_eq!(
+        action(json!({"action": "overlays", "show_qr": false, "show_nameplates": false}))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let stage = room().await;
+    assert_eq!(stage["show_qr"], false);
+    assert_eq!(stage["show_nameplates"], false);
+
+    assert_eq!(
+        action(json!({"action": "clear_stage"})).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(room().await["characters"], json!([]));
+    let response = post_json(
+        app.clone(),
+        &commit_path,
+        json!({
+            "revision": preview["revision"],
+            "submission": format!("{:032x}", 11),
+            "target": {"id": incoming["id"], "edit_key": incoming["edit_key"]},
+            "name": "New Drawing",
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let updated = json_body(response).await;
+    assert_ne!(updated["texture_url"], incoming["texture_url"]);
+    assert_eq!(room().await["characters"], json!([]));
+    assert_eq!(
+        action(json!({"action": "delete", "id": incoming["id"]}))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(room().await["characters"], json!([]));
+    for version in [incoming, &updated] {
+        for key in ["drawing_url", "texture_url", "rig_url"] {
+            let path = version[key].as_str().unwrap();
+            let response = app
+                .clone()
+                .oneshot(Request::get(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            assert!(!dir.path().join(path.trim_start_matches('/')).exists());
+        }
+    }
+
+    drop(socket);
+    server.abort();
+    drop(app);
+    let app = build_test_app(dir.path(), join_url, None).await;
+    let response = post_json(
+        app.clone(),
+        &commit_path,
+        json!({
+            "revision": preview["revision"],
+            "submission": format!("{:032x}", 10),
+            "name": "Character 10",
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let roster = json_body(host_request(app, None, None).await).await;
+    assert_eq!(roster["active_stage_count"], 0);
+    assert_eq!(roster["show_qr"], false);
+    assert_eq!(roster["show_nameplates"], false);
+    let backstage = roster["characters"].as_array().unwrap();
+    assert_eq!(backstage.len(), 10);
+    assert!(
+        backstage
+            .iter()
+            .all(|character| character["slot"].is_null() && character["id"] != incoming["id"])
+    );
+}

@@ -27,7 +27,7 @@ try {
       '0',
       '--assets-dir',
       assets,
-      '--no-pin',
+      ...(process.argv.includes('--pin') ? [] : ['--no-pin']),
       '--data-dir',
       join(directory, 'data'),
     ],

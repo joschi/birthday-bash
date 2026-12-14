@@ -1,0 +1,249 @@
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use axum::extract::{Request, State};
+use axum::http::{StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::Response;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Deserialize;
+
+use crate::{AppState, RoomState, ServerEvent, character, read_room_state};
+
+pub(super) struct Sessions {
+    token: String,
+    failures: Mutex<(Instant, usize)>,
+}
+
+impl Sessions {
+    pub(super) fn new() -> Self {
+        Self {
+            token: character::random_id(),
+            failures: Mutex::new((Instant::now(), 0)),
+        }
+    }
+}
+
+pub(super) fn routes(state: AppState) -> Router<AppState> {
+    Router::new()
+        .route("/api/host", get(roster).post(mutate))
+        .route_layer(middleware::from_fn_with_state(state, authorize))
+        .route("/api/host/session", post(login))
+}
+
+type HostError = (StatusCode, &'static str);
+
+async fn authorize(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Result<Response, HostError> {
+    if state.config.host_pin.is_some()
+        && request
+            .headers()
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "))
+            != Some(state.host_sessions.token.as_str())
+    {
+        return Err((StatusCode::UNAUTHORIZED, "Enter the Host PIN."));
+    }
+    Ok(next.run(request).await)
+}
+
+#[derive(Deserialize)]
+struct Login {
+    pin: String,
+}
+
+async fn login(
+    State(state): State<AppState>,
+    Json(login): Json<Login>,
+) -> Result<
+    (
+        [(header::HeaderName, &'static str); 1],
+        Json<serde_json::Value>,
+    ),
+    HostError,
+> {
+    if let Some(pin) = &state.config.host_pin {
+        let mut failures = state
+            .host_sessions
+            .failures
+            .lock()
+            .map_err(internal_error)?;
+        if failures.0.elapsed() >= Duration::from_secs(10) {
+            *failures = (Instant::now(), 0);
+        }
+        if failures.1 >= 5 {
+            return Err((
+                StatusCode::TOO_MANY_REQUESTS,
+                "Wait 10 seconds and try again.",
+            ));
+        }
+        if login.pin != *pin {
+            failures.1 += 1;
+            return Err((StatusCode::UNAUTHORIZED, "Incorrect Host PIN."));
+        }
+    }
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(serde_json::json!({ "token": state.host_sessions.token })),
+    ))
+}
+
+async fn roster(State(state): State<AppState>) -> Result<Json<RoomState>, HostError> {
+    let conn = state.db.lock().map_err(internal_error)?;
+    let mut room = read_room_state(&conn, &state.config).map_err(internal_error)?;
+    room.characters = character::read_roster(&conn).map_err(internal_error)?;
+    Ok(Json(room))
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+enum Action {
+    BringOnStage {
+        id: String,
+        replace_id: Option<String>,
+    },
+    SendBackstage {
+        id: String,
+    },
+    Spotlight {
+        id: Option<String>,
+    },
+    ClearStage,
+    Delete {
+        id: String,
+    },
+    Overlays {
+        show_qr: Option<bool>,
+        show_nameplates: Option<bool>,
+    },
+}
+
+const MISSING: HostError = (StatusCode::NOT_FOUND, "This Character is unavailable.");
+const STAGE_CHANGED: HostError = (
+    StatusCode::CONFLICT,
+    "The Stage lineup changed. Check the roster and try again.",
+);
+
+async fn mutate(
+    State(state): State<AppState>,
+    Json(action): Json<Action>,
+) -> Result<StatusCode, HostError> {
+    tokio::task::spawn_blocking(move || apply_action(&state, action))
+        .await
+        .map_err(internal_error)?
+}
+
+fn apply_action(state: &AppState, action: Action) -> Result<StatusCode, HostError> {
+    let mut conn = state.db.lock().map_err(internal_error)?;
+    let tx = conn.transaction().map_err(internal_error)?;
+    let deleting = matches!(action, Action::Delete { .. });
+    match action {
+        Action::BringOnStage { id, replace_id } => {
+            if slot(&tx, &id)?.is_some() {
+                return Ok(StatusCode::OK);
+            }
+            let target = if let Some(replace_id) = replace_id {
+                let target = slot(&tx, &replace_id)?.ok_or(STAGE_CHANGED)?;
+                set_slot(&tx, &replace_id, None)?;
+                target
+            } else {
+                character::free_slot(&tx).map_err(internal_error)?.ok_or((
+                    StatusCode::CONFLICT,
+                    "The Stage is full. Select a Character to send Backstage.",
+                ))?
+            };
+            set_slot(&tx, &id, Some(target))?;
+        }
+        Action::SendBackstage { id } => {
+            set_slot(&tx, &id, None)?;
+        }
+        Action::Spotlight { id } => {
+            if let Some(id) = &id
+                && slot(&tx, id)?.is_none()
+            {
+                return Err(STAGE_CHANGED);
+            }
+            tx.execute(
+                "UPDATE room_state SET spotlight_character_id = ?1 WHERE id = 1",
+                [id],
+            )
+            .map_err(internal_error)?;
+        }
+        Action::Delete { id } => {
+            if !character::queue_delete(&tx, &id).map_err(internal_error)? {
+                return Err(MISSING);
+            }
+        }
+        Action::Overlays {
+            show_qr,
+            show_nameplates,
+        } => {
+            tx.execute(
+                "UPDATE room_state SET show_qr = COALESCE(?1, show_qr),
+                 show_nameplates = COALESCE(?2, show_nameplates) WHERE id = 1",
+                params![show_qr, show_nameplates],
+            )
+            .map_err(internal_error)?;
+        }
+        Action::ClearStage => {
+            tx.execute(
+                "UPDATE characters SET slot = NULL WHERE slot IS NOT NULL",
+                [],
+            )
+            .map_err(internal_error)?;
+        }
+    }
+    tx.execute(
+        "UPDATE room_state SET spotlight_character_id = NULL
+         WHERE spotlight_character_id IS NOT NULL AND NOT EXISTS (
+             SELECT 1 FROM characters WHERE id = spotlight_character_id AND slot IS NOT NULL
+         )",
+        [],
+    )
+    .map_err(internal_error)?;
+    let room = read_room_state(&tx, &state.config).map_err(internal_error)?;
+    let event = serde_json::to_string(&ServerEvent::RoomState { room }).map_err(internal_error)?;
+    tx.commit().map_err(internal_error)?;
+    let _ = state.tx.send(event);
+    if deleting {
+        character::purge_deleted_assets(&conn, &state.config.data_dir.join("characters"))
+            .map_err(internal_error)?;
+    }
+    Ok(StatusCode::OK)
+}
+
+fn slot(conn: &Connection, id: &str) -> Result<Option<u8>, HostError> {
+    conn.query_row("SELECT slot FROM characters WHERE id = ?1", [id], |row| {
+        row.get(0)
+    })
+    .optional()
+    .map_err(internal_error)?
+    .ok_or(MISSING)
+}
+
+fn set_slot(conn: &Connection, id: &str, slot: Option<u8>) -> Result<(), HostError> {
+    let affected = conn
+        .execute(
+            "UPDATE characters SET slot = ?2 WHERE id = ?1",
+            params![id, slot],
+        )
+        .map_err(internal_error)?;
+    if affected == 0 {
+        return Err(MISSING);
+    }
+    Ok(())
+}
+
+fn internal_error(error: impl std::fmt::Display) -> HostError {
+    tracing::error!(%error, "Could not update the Host Console");
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "The Host Console is unavailable. Try again.",
+    )
+}

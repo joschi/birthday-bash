@@ -14,6 +14,7 @@ export interface RoomState {
   show_qr: boolean;
   track_playing?: boolean;
   show_nameplates: boolean;
+  spotlight_character_id: string | null;
   join_url: string;
   pin_required: boolean;
   active_stage_count: number;

@@ -15,6 +15,7 @@ export interface StageRendererHandle {
     characters: Character[],
     showNameplates: boolean,
     trackPlaying?: boolean,
+    spotlightId?: string | null,
   ) => void;
   dispose: () => void;
 }
@@ -22,6 +23,7 @@ export interface StageRendererHandle {
 export function createStageRenderer(
   root: HTMLElement,
   canvas: HTMLCanvasElement,
+  spotlight: HTMLElement,
 ): StageRendererHandle {
   const renderer = new THREE.WebGLRenderer({
     canvas,
@@ -48,6 +50,7 @@ export function createStageRenderer(
   const requested = new Set<MotionName>();
   let trackPlaying = false;
   let showNameplates = true;
+  let spotlightId: string | null = null;
 
   const requestMotion = (name: MotionName) => {
     if (requested.has(name)) return;
@@ -84,6 +87,12 @@ export function createStageRenderer(
     visual.label.style.top = `${((camera.top - y + 0.08) / frustumHeight) * 100}%`;
     visual.label.textContent = character.name;
     visual.label.hidden = !showNameplates;
+    if (character.id === spotlightId) {
+      spotlight.style.left = visual.label.style.left;
+      spotlight.style.top = `${((camera.top - y - height / 2) / frustumHeight) * 100}%`;
+      spotlight.style.width = `${(height * paddedWidth * 1.25 * root.clientHeight) / frustumHeight}px`;
+      spotlight.hidden = false;
+    }
   };
   const removeCharacter = (entry: StageEntry) => {
     entry.controller.abort();
@@ -122,7 +131,9 @@ export function createStageRenderer(
   rafId = window.requestAnimationFrame(animate);
 
   return {
-    setCharacters(characters, nameplates, playing = false) {
+    setCharacters(characters, nameplates, playing = false, selectedId = null) {
+      spotlightId = selectedId;
+      spotlight.hidden = true;
       showNameplates = nameplates;
       trackPlaying = playing;
       if (characters.some(({ rig_type }) => rig_type === 'humanoid')) {

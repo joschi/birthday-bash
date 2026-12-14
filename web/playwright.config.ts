@@ -23,12 +23,22 @@ export default defineConfig({
       use: { ...devices['iPhone 13'] },
     },
   ],
-  webServer: {
-    command: 'node tests/serve-e2e.mjs',
-    wait: {
-      stdout: /Stage +\(\/stage\): (?<playwright_test_base_url>http:\/\/127\.0\.0\.1:\d+)\/stage/,
+  webServer: [
+    {
+      command: 'node tests/serve-e2e.mjs',
+      wait: {
+        stdout: /Stage +\(\/stage\): (?<playwright_test_base_url>http:\/\/127\.0\.0\.1:\d+)\/stage/,
+      },
+      gracefulShutdown: { signal: 'SIGTERM', timeout: 2000 },
+      timeout: 30_000,
     },
-    gracefulShutdown: { signal: 'SIGTERM', timeout: 2000 },
-    timeout: 30_000,
-  },
+    {
+      command: 'node tests/serve-e2e.mjs --pin',
+      wait: {
+        stdout: /Host +\(\/host\): (?<birthday_bash_pin_url>http:\/\/127\.0\.0\.1:\d+)\/host \(PIN: (?<birthday_bash_test_pin>\d{4})\)/,
+      },
+      gracefulShutdown: { signal: 'SIGTERM', timeout: 2000 },
+      timeout: 30_000,
+    },
+  ],
 });

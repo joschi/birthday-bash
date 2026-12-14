@@ -25,6 +25,7 @@ use tower_http::services::ServeDir;
 
 mod character;
 mod drawing;
+mod host;
 mod pose;
 mod preview;
 mod rig;
@@ -75,6 +76,7 @@ pub struct RoomState {
     pub show_mode: ShowMode,
     pub show_qr: bool,
     pub show_nameplates: bool,
+    pub spotlight_character_id: Option<String>,
     pub join_url: String,
     pub pin_required: bool,
     pub active_stage_count: usize,
@@ -94,6 +96,7 @@ struct AppState {
     tx: broadcast::Sender<String>,
     pose_detector: Arc<dyn PoseDetector>,
     drawing_workers: Arc<Semaphore>,
+    host_sessions: Arc<host::Sessions>,
 }
 
 /// Builds the top-level Axum router for HTTP and WebSocket routes.
@@ -114,6 +117,9 @@ pub async fn build_app_with_assets(
     std::fs::create_dir_all(&characters_dir)?;
     let previews_dir = config.data_dir.join("previews");
     std::fs::create_dir_all(&previews_dir)?;
+    if let Err(err) = character::purge_deleted_assets(&conn, &characters_dir) {
+        tracing::warn!(%err, "Could not remove deleted Character assets");
+    }
     if let Err(err) = discard_stale_assets(&conn, &previews_dir, &characters_dir) {
         tracing::warn!(%err, "Could not discard old preview or Character assets");
     }
@@ -123,6 +129,7 @@ pub async fn build_app_with_assets(
         tx,
         pose_detector,
         drawing_workers: Arc::new(Semaphore::new(2)),
+        host_sessions: Arc::new(host::Sessions::new()),
     };
 
     Ok(Router::new()
@@ -131,6 +138,7 @@ pub async fn build_app_with_assets(
         .route("/stage", get(serve_spa_index))
         .route("/host", get(serve_spa_index))
         .route("/api/room", get(get_room_state))
+        .merge(host::routes(state.clone()))
         .route(
             "/api/characters",
             post(character::upload).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
@@ -194,7 +202,8 @@ fn init_db(db_path: &Path) -> Result<Connection> {
             id INTEGER PRIMARY KEY CHECK (id = 1),
             show_mode TEXT NOT NULL DEFAULT 'dance_party',
             show_qr INTEGER NOT NULL DEFAULT 1,
-            show_nameplates INTEGER NOT NULL DEFAULT 1
+            show_nameplates INTEGER NOT NULL DEFAULT 1,
+            spotlight_character_id TEXT
         );
         INSERT OR IGNORE INTO room_state (id, show_mode, show_qr, show_nameplates)
         VALUES (1, 'dance_party', 1, 1);
@@ -208,6 +217,9 @@ fn init_db(db_path: &Path) -> Result<Connection> {
             slot INTEGER UNIQUE CHECK (slot BETWEEN 0 AND 9),
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE TABLE IF NOT EXISTS deleted_character_assets (
+            asset_id TEXT PRIMARY KEY NOT NULL
         );
         CREATE TABLE IF NOT EXISTS preview_commits (
             submission TEXT PRIMARY KEY NOT NULL,
@@ -225,6 +237,18 @@ fn init_db(db_path: &Path) -> Result<Connection> {
                 [],
             )?;
         }
+    }
+    let spotlight_column: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('room_state')
+         WHERE name = 'spotlight_character_id')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !spotlight_column {
+        conn.execute(
+            "ALTER TABLE room_state ADD COLUMN spotlight_character_id TEXT",
+            [],
+        )?;
     }
     Ok(conn)
 }
@@ -264,17 +288,27 @@ fn discard_stale_assets(conn: &Connection, previews: &Path, characters: &Path) -
 }
 
 fn read_room_state(conn: &Connection, config: &AppConfig) -> Result<RoomState> {
-    let (show_mode, show_qr, show_nameplates): (String, i64, i64) = conn.query_row(
-        "SELECT show_mode, show_qr, show_nameplates FROM room_state WHERE id = 1",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    )?;
+    let (show_mode, show_qr, show_nameplates, spotlight_character_id): (_, i64, i64, _) = conn
+        .query_row(
+            "SELECT show_mode, show_qr, show_nameplates, spotlight_character_id
+             FROM room_state WHERE id = 1",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                ))
+            },
+        )?;
 
     let characters = character::read_stage(conn)?;
     Ok(RoomState {
         show_mode: ShowMode::from_db(&show_mode),
         show_qr: show_qr != 0,
         show_nameplates: show_nameplates != 0,
+        spotlight_character_id,
         join_url: config.join_url.clone(),
         pin_required: config.host_pin.is_some(),
         active_stage_count: characters.len(),

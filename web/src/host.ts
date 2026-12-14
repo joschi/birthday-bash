@@ -1,11 +1,290 @@
+import { connectRoomSocket } from './roomSocket';
+import type { Character, RoomState } from './types';
+
+type HostAction =
+  | { action: 'bring_on_stage'; id: string; replace_id?: string }
+  | { action: 'send_backstage' | 'delete'; id: string }
+  | { action: 'spotlight'; id: string | null }
+  | { action: 'clear_stage' }
+  | { action: 'overlays'; show_qr: boolean }
+  | { action: 'overlays'; show_nameplates: boolean };
+
+const tokenKey = 'birthday-bash-host-token';
+
+function button(text: string, handler: () => void): HTMLButtonElement {
+  const element = document.createElement('button');
+  element.type = 'button';
+  element.textContent = text;
+  element.addEventListener('click', handler);
+  return element;
+}
+
 export function mountHost(root: HTMLElement): () => void {
   root.innerHTML = `
-    <main class="panel-shell">
-      <div class="card">
-        <h1>Host Console</h1>
-        <p>Manage Show Modes, Stage slots, and Backstage Characters.</p>
-      </div>
+    <main class="panel-shell host-shell">
+      <h1>Host Console</h1>
+      <p class="host-status" role="status">Connecting…</p>
+      <form class="card host-login" hidden>
+        <label for="host-pin">Host PIN</label>
+        <input id="host-pin" name="pin" type="password" inputmode="numeric"
+          maxlength="4" pattern="[0-9]{4}" required>
+        <button type="submit">Unlock</button>
+      </form>
+      <fieldset class="host-controls" hidden>
+        <legend class="host-sr-only">Stage controls</legend>
+        <div class="card host-tools">
+          <button type="button" class="host-clear">Clear Stage</button>
+          <label><input type="checkbox" class="host-nameplates"> Show nameplates</label>
+          <label><input type="checkbox" class="host-qr"> Show join QR code</label>
+        </div>
+        <div class="host-roster">
+          <section class="card" aria-labelledby="host-stage">
+            <h2 id="host-stage">Stage</h2>
+            <p class="host-count"></p>
+            <ul class="host-stage-list"></ul>
+          </section>
+          <section class="card" aria-labelledby="host-backstage">
+            <h2 id="host-backstage">Backstage</h2>
+            <p class="host-count"></p>
+            <ul class="host-backstage-list"></ul>
+          </section>
+        </div>
+      </fieldset>
     </main>
   `;
-  return () => {};
+
+  function element<T extends HTMLElement>(selector: string): T {
+    const found = root.querySelector<T>(selector);
+    if (!found) throw new Error(`Missing Host Console element ${selector}`);
+    return found;
+  }
+
+  const login = element<HTMLFormElement>('.host-login');
+  const pin = element<HTMLInputElement>('#host-pin');
+  const unlock = element<HTMLButtonElement>('.host-login button');
+  const status = element('.host-status');
+  const controls = element<HTMLFieldSetElement>('.host-controls');
+  const clear = element<HTMLButtonElement>('.host-clear');
+  const nameplates = element<HTMLInputElement>('.host-nameplates');
+  const qr = element<HTMLInputElement>('.host-qr');
+  const stageList = element<HTMLUListElement>('.host-stage-list');
+  const backstageList = element<HTMLUListElement>('.host-backstage-list');
+  const stageCount = element('#host-stage + p');
+  const backstageCount = element('#host-backstage + p');
+  const lifetime = new AbortController();
+  let token = sessionStorage.getItem(tokenKey);
+  let refreshId = 0;
+  let rosterKey = '';
+
+  function request(path: string, body?: Login | HostAction): Promise<Response> {
+    const headers = new Headers();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    if (body) headers.set('Content-Type', 'application/json');
+    return fetch(path, {
+      method: body ? 'POST' : 'GET',
+      headers,
+      body: body && JSON.stringify(body),
+      signal: lifetime.signal,
+      cache: 'no-store',
+    });
+  }
+
+  function showLogin() {
+    token = null;
+    sessionStorage.removeItem(tokenKey);
+    controls.hidden = true;
+    if (login.hidden) {
+      status.textContent = '';
+      login.hidden = false;
+      pin.focus();
+    }
+  }
+
+  async function refresh() {
+    const id = ++refreshId;
+    try {
+      const response = await request('/api/host');
+      if (id !== refreshId) return;
+      if (response.status === 401) {
+        showLogin();
+        return;
+      }
+      if (!response.ok) throw new Error(await response.text());
+      const room: RoomState = await response.json();
+      if (id !== refreshId || lifetime.signal.aborted) return;
+      if (controls.hidden) status.textContent = '';
+      login.hidden = true;
+      controls.hidden = false;
+      renderRoster(room);
+    } catch (error) {
+      if (id === refreshId) reportError(error);
+    }
+  }
+
+  function reportError(error: unknown) {
+    if (!lifetime.signal.aborted) {
+      status.textContent =
+        error instanceof Error ? error.message : 'Try again.';
+    }
+  }
+
+  async function mutate(action: HostAction) {
+    controls.disabled = true;
+    status.textContent = '';
+    try {
+      const response = await request('/api/host', action);
+      if (response.status === 401) {
+        showLogin();
+        return;
+      }
+      if (!response.ok) throw new Error(await response.text());
+    } catch (error) {
+      reportError(error);
+    } finally {
+      if (!controls.hidden) await refresh();
+      controls.disabled = false;
+    }
+  }
+
+  function renderRoster(room: RoomState) {
+    qr.checked = room.show_qr;
+    nameplates.checked = room.show_nameplates;
+    const key = JSON.stringify([room.characters, room.spotlight_character_id]);
+    if (key === rosterKey) return;
+    rosterKey = key;
+
+    const active = room.characters.filter(({ slot }) => slot !== null);
+    const backstage = room.characters.filter(({ slot }) => slot === null);
+    stageCount.textContent = `${active.length}/10 slots in use`;
+    backstageCount.textContent = backstage.length
+      ? `${backstage.length} waiting`
+      : 'No Characters waiting';
+    clear.disabled = active.length === 0;
+    stageList.replaceChildren(
+      ...active.map((character) =>
+        row(character, active, room.spotlight_character_id),
+      ),
+    );
+    backstageList.replaceChildren(
+      ...backstage.map((character) => row(character, active, null)),
+    );
+  }
+
+  function row(
+    character: Character,
+    active: Character[],
+    spotlightId: string | null,
+  ) {
+    const item = document.createElement('li');
+    const thumbnail = document.createElement('img');
+    thumbnail.src = character.texture_url;
+    thumbnail.alt = '';
+    thumbnail.loading = 'lazy';
+    const name = document.createElement('strong');
+    name.textContent = character.name;
+    const actions = document.createElement('div');
+    actions.className = 'host-actions';
+    const id = character.id;
+
+    if (character.slot !== null) {
+      const spotlight = spotlightId === id;
+      const slot = document.createElement('span');
+      slot.textContent = `Slot ${character.slot + 1}`;
+      actions.append(
+        slot,
+        button(
+          'Send Backstage',
+          () => void mutate({ action: 'send_backstage', id }),
+        ),
+        button(
+          spotlight ? 'Remove spotlight' : 'Spotlight',
+          () => void mutate({ action: 'spotlight', id: spotlight ? null : id }),
+        ),
+      );
+    } else {
+      const replacement = document.createElement('select');
+      const bring = button(
+        'Bring on Stage',
+        () =>
+          void mutate({
+            action: 'bring_on_stage',
+            id,
+            replace_id: replacement.value || undefined,
+          }),
+      );
+      if (active.length === 10) {
+        const label = document.createElement('label');
+        label.textContent = 'Replace on Stage';
+        replacement.append(new Option('Select a Character', ''));
+        for (const other of active) {
+          if (other.slot !== null)
+            replacement.append(
+              new Option(`Slot ${other.slot + 1} · ${other.name}`, other.id),
+            );
+        }
+        bring.disabled = true;
+        replacement.addEventListener('change', () => {
+          bring.disabled = !replacement.value;
+        });
+        label.append(replacement);
+        actions.append(label);
+      }
+      actions.append(bring);
+    }
+    const remove = button('Delete', () => {
+      if (window.confirm(`Delete ${character.name} and its Drawing and Rig?`)) {
+        void mutate({ action: 'delete', id });
+      }
+    });
+    remove.className = 'host-delete';
+    actions.append(remove);
+    item.append(thumbnail, name, actions);
+    return item;
+  }
+
+  type Login = { pin: string };
+  login.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    unlock.disabled = true;
+    status.textContent = '';
+    try {
+      const response = await request('/api/host/session', { pin: pin.value });
+      if (!response.ok) throw new Error(await response.text());
+      const session: { token: string } = await response.json();
+      token = session.token;
+      sessionStorage.setItem(tokenKey, token);
+      login.reset();
+      await refresh();
+    } catch (error) {
+      reportError(error);
+    } finally {
+      unlock.disabled = false;
+    }
+  });
+
+  clear.addEventListener('click', () => void mutate({ action: 'clear_stage' }));
+  nameplates.addEventListener(
+    'change',
+    () =>
+      void mutate({ action: 'overlays', show_nameplates: nameplates.checked }),
+  );
+  qr.addEventListener(
+    'change',
+    () => void mutate({ action: 'overlays', show_qr: qr.checked }),
+  );
+
+  const disconnect = connectRoomSocket(
+    (connection) => {
+      if (connection !== 'Live') status.textContent = connection;
+      else if (status.textContent === 'Reconnecting…') status.textContent = '';
+    },
+    (room) => {
+      if (room.pin_required && !token) showLogin();
+      else void refresh();
+    },
+  );
+  return () => {
+    lifetime.abort();
+    disconnect();
+  };
 }

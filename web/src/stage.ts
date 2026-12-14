@@ -16,6 +16,7 @@ export function mountStage(root: HTMLElement): () => void {
   root.innerHTML = `
     <div class="stage-root">
       <canvas class="stage-canvas" data-testid="stage-canvas"></canvas>
+      <div class="stage-spotlight" data-testid="stage-spotlight" hidden></div>
       <div class="stage-hud" data-testid="stage-hud">
         <span data-testid="ws-status">Connecting…</span>
         <span>•</span>
@@ -55,7 +56,11 @@ export function mountStage(root: HTMLElement): () => void {
     '[data-testid="audio-unlock-overlay"]',
   );
 
-  const stageRenderer = createStageRenderer(root, canvas);
+  const spotlight = requireElement<HTMLElement>(
+    root,
+    '[data-testid="stage-spotlight"]',
+  );
+  const stageRenderer = createStageRenderer(root, canvas, spotlight);
 
   let audioCtx: AudioContext | null = null;
   const unlockAudio = () => {
@@ -84,6 +89,7 @@ export function mountStage(root: HTMLElement): () => void {
         room.characters,
         room.show_nameplates,
         room.track_playing,
+        room.spotlight_character_id,
       );
       stageCountEl.textContent = `${room.active_stage_count}/10 on Stage`;
       qrUrlEl.textContent = room.join_url;

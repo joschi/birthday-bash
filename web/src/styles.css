@@ -225,3 +225,137 @@ body,
   white-space: nowrap;
   pointer-events: none;
 }
+
+.stage-spotlight {
+  position: absolute;
+  height: 24%;
+  min-width: 10%;
+  border-radius: 50%;
+  box-shadow: 0 0 0 200vmax rgb(8 10 24 / 65%);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.host-shell {
+  max-width: 960px;
+}
+
+.host-shell h1,
+.host-shell h2,
+.host-count,
+.host-status {
+  margin: 0;
+}
+
+.host-status {
+  color: #ffce9b;
+}
+
+.host-status:empty {
+  display: none;
+}
+
+.host-controls {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.host-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.host-login,
+.host-tools,
+.host-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.host-roster {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  align-items: start;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.host-roster ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.host-roster li {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 0;
+  border-top: 1px solid #3b426b;
+}
+
+.host-roster img {
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+  border-radius: 6px;
+  background: #141625;
+}
+
+.host-roster strong {
+  overflow-wrap: anywhere;
+}
+
+.host-count {
+  padding: 6px 0 12px;
+  color: #b6bedf;
+}
+
+.host-actions {
+  grid-column: 1 / -1;
+  gap: 8px;
+}
+
+.host-actions label {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 100%;
+}
+
+.host-shell :is(button, input[type="password"], select) {
+  min-height: 44px;
+  max-width: 100%;
+  border: 1px solid #646ea4;
+  border-radius: 8px;
+  padding: 7px 10px;
+  color: inherit;
+  background: #252b48;
+  font: inherit;
+}
+
+.host-shell button:enabled {
+  background: #414e91;
+  cursor: pointer;
+}
+
+.host-shell .host-delete {
+  background: #422638;
+  border-color: #9c5971;
+}
+
+.host-shell button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.host-login input {
+  width: 7em;
+}

@@ -55,11 +55,20 @@ impl Character {
 }
 
 pub(super) fn read_stage(conn: &Connection) -> Result<Vec<Character>> {
+    read_characters(conn, false)
+}
+
+pub(super) fn read_roster(conn: &Connection) -> Result<Vec<Character>> {
+    read_characters(conn, true)
+}
+
+fn read_characters(conn: &Connection, include_backstage: bool) -> Result<Vec<Character>> {
     let mut statement = conn.prepare(
         "SELECT id, name, rig_type, slot, drawing_file, COALESCE(asset_id, id)
-         FROM characters WHERE slot IS NOT NULL ORDER BY slot",
+         FROM characters WHERE ?1 OR slot IS NOT NULL
+         ORDER BY slot NULLS LAST, created_at, id",
     )?;
-    let characters = statement.query_map([], |row| {
+    let characters = statement.query_map([include_backstage], |row| {
         Ok(Character::new(
             row.get(0)?,
             row.get(1)?,
@@ -207,6 +216,11 @@ pub(super) struct Publication {
     pub submission: Option<String>,
 }
 
+const UNAVAILABLE: UploadError = (
+    StatusCode::NOT_FOUND,
+    "This Character is unavailable. Select Create New Character to send this Drawing.",
+);
+
 enum Registration {
     Published(SavedCharacter),
     Replayed(SavedCharacter),
@@ -261,38 +275,41 @@ fn register(
             .optional()
             .map_err(internal_error)?
     {
+        if saved == "null" {
+            return Err(UNAVAILABLE);
+        }
         return Ok(Registration::Replayed(
             serde_json::from_str(&saved).map_err(internal_error)?,
         ));
     }
-    let (id, slot, edit_key) =
-        if let Some(target) = target {
-            let slot = tx.query_row(
-            "SELECT slot FROM characters WHERE id = ?1 AND edit_key = ?2",
-            params![target.id, target.edit_key],
-            |row| row.get::<_, Option<u8>>(0),
-        ).optional().map_err(internal_error)?.ok_or((
-            StatusCode::NOT_FOUND,
-            "This Character is unavailable. Select Create New Character to send this Drawing.",
-        ))?;
-            tx.execute(
-                "UPDATE characters SET name = ?2, rig_type = ?3, drawing_file = ?4,
+    let (id, slot, edit_key) = if let Some(target) = target {
+        let slot = tx
+            .query_row(
+                "SELECT slot FROM characters WHERE id = ?1 AND edit_key = ?2",
+                params![target.id, target.edit_key],
+                |row| row.get::<_, Option<u8>>(0),
+            )
+            .optional()
+            .map_err(internal_error)?
+            .ok_or(UNAVAILABLE)?;
+        tx.execute(
+            "UPDATE characters SET name = ?2, rig_type = ?3, drawing_file = ?4,
              asset_id = ?5, updated_at = CURRENT_TIMESTAMP WHERE id = ?1",
-                params![target.id, name, rig_type, drawing_file, asset_id],
-            )
-            .map_err(internal_error)?;
-            (target.id, slot, target.edit_key)
-        } else {
-            let slot = free_slot(&tx).map_err(internal_error)?;
-            let edit_key = random_id();
-            tx.execute(
-                "INSERT INTO characters (id, name, rig_type, drawing_file, slot, edit_key)
+            params![target.id, name, rig_type, drawing_file, asset_id],
+        )
+        .map_err(internal_error)?;
+        (target.id, slot, target.edit_key)
+    } else {
+        let slot = free_slot(&tx).map_err(internal_error)?;
+        let edit_key = random_id();
+        tx.execute(
+            "INSERT INTO characters (id, name, rig_type, drawing_file, slot, edit_key)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![asset_id, name, rig_type, drawing_file, slot, edit_key],
-            )
-            .map_err(internal_error)?;
-            (asset_id.to_owned(), slot, edit_key)
-        };
+            params![asset_id, name, rig_type, drawing_file, slot, edit_key],
+        )
+        .map_err(internal_error)?;
+        (asset_id.to_owned(), slot, edit_key)
+    };
     let saved = SavedCharacter {
         character: Character::new(id, name, rig_type.to_owned(), slot, drawing_file, asset_id),
         edit_key,
@@ -314,7 +331,7 @@ fn register(
     Ok(Registration::Published(saved))
 }
 
-fn free_slot(conn: &Connection) -> Result<Option<u8>> {
+pub(super) fn free_slot(conn: &Connection) -> Result<Option<u8>> {
     let mut filled = [false; 10];
     {
         let mut statement = conn.prepare("SELECT slot FROM characters WHERE slot IS NOT NULL")?;
@@ -326,4 +343,42 @@ fn free_slot(conn: &Connection) -> Result<Option<u8>> {
         .iter()
         .position(|occupied| !occupied)
         .map(|slot| slot as u8))
+}
+
+pub(super) fn queue_delete(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
+    conn.execute(
+        "INSERT OR IGNORE INTO deleted_character_assets (asset_id)
+         SELECT id FROM characters WHERE id = ?1
+         UNION SELECT COALESCE(asset_id, id) FROM characters WHERE id = ?1
+         UNION SELECT substr(json_extract(response, '$.texture_url'), 13, 32)
+         FROM preview_commits WHERE json_extract(response, '$.id') = ?1",
+        [id],
+    )?;
+    conn.execute(
+        "UPDATE preview_commits SET response = 'null' WHERE json_extract(response, '$.id') = ?1",
+        [id],
+    )?;
+    Ok(conn.execute("DELETE FROM characters WHERE id = ?1", [id])? != 0)
+}
+
+pub(super) fn purge_deleted_assets(conn: &Connection, characters_dir: &Path) -> Result<()> {
+    let ids = conn
+        .prepare("SELECT asset_id FROM deleted_character_assets")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut result = Ok(());
+    for id in ids {
+        if is_asset_id(&id)
+            && let Err(error) = fs::remove_dir_all(characters_dir.join(&id))
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            result = Err(error.into());
+            continue;
+        }
+        conn.execute(
+            "DELETE FROM deleted_character_assets WHERE asset_id = ?1",
+            [id],
+        )?;
+    }
+    result
 }
