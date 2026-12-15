@@ -386,7 +386,7 @@ test.describe('phone preview', () => {
           response.request().method() === 'POST' &&
           response.url().endsWith('/commit'),
       );
-      await page.getByRole('button', { name: 'Send to Stage' }).tap();
+      await page.getByRole('button', { name: 'Send to Stage' }).press('Enter');
       const response = await saved;
       expect(response.ok()).toBe(true);
       return response.json();
@@ -422,7 +422,7 @@ test.describe('phone preview', () => {
     await expect(stage.getByText(original.name, { exact: true })).toBeVisible();
 
     await page.reload();
-    await pickDrawing();
+    const replacement = await pickDrawing();
     await expect(
       page.getByRole('radio', { name: 'Update My Character' }),
     ).toBeChecked();
@@ -443,6 +443,15 @@ test.describe('phone preview', () => {
       bounds.y +
       (hipY * bounds.height) / Number(await preview.getAttribute('height'));
     const phone = await context.newCDPSession(page);
+    const nudge = page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/api/previews/${replacement.id}`) &&
+        response.request().method() === 'POST' &&
+        response.request().postDataJSON().nudged_joints?.[
+          originalRig.bones[11].name
+        ] !== undefined,
+      { timeout: 10_000 },
+    );
     await phone.send('Input.dispatchTouchEvent', {
       type: 'touchStart',
       touchPoints: [{ x, y }],
@@ -455,6 +464,7 @@ test.describe('phone preview', () => {
       type: 'touchEnd',
       touchPoints: [],
     });
+    expect((await nudge).ok()).toBe(true);
     await expect(send).toBeEnabled();
     await name.fill('Nudged Cake');
     const refreshedTexture = stage.waitForResponse((response) =>
