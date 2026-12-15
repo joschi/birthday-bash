@@ -1,4 +1,4 @@
-.PHONY: check check-fast check-pose check-package lint test e2e hooks package
+.PHONY: check check-fast check-pose check-package build-web lint test e2e hooks package
 
 check: check-fast
 	cargo build --bin birthday-bash
@@ -13,15 +13,16 @@ check-pose:
 	npm --prefix web run build
 	cargo test --release --test ort_pose_detector --test server_skeleton -- --ignored --nocapture
 
-lint:
+build-web:
+	npm --prefix web run build
+
+lint: build-web
 	./scripts/check-glossary.sh
 	cargo fmt --check
 	cargo clippy --all-targets -- -D warnings
 	npm --prefix web run lint
-	npm --prefix web run typecheck
 
-test:
-	npm --prefix web run build
+test: build-web
 	cargo test
 
 e2e:
