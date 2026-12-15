@@ -7,7 +7,7 @@ on:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v4
 
@@ -40,9 +40,9 @@ jobs:
       matrix:
         include:
           - platform: Linux x86_64
-            runner: ubuntu-24.04
+            runner: ubuntu-26.04
           - platform: macOS arm64
-            runner: macos-15
+            runner: xcode-27
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
