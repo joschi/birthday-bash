@@ -1,6 +1,29 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended"
+    "config:recommended",
+    ":configMigration",
+    ":maintainLockFilesWeekly",
+    "helpers:pinGitHubActionDigests",
+    "security:minimumReleaseAgeCrate",
+    "security:minimumReleaseAgeNpm"
+  ],
+  "packageRules": [
+    {
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["patch"],
+      "groupName": "Rust patch updates"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchPackageNames": ["three", "@types/three"],
+      "groupName": "Three.js and type definitions"
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["action"],
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "groupName": "GitHub Actions updates"
+    }
   ]
 }
