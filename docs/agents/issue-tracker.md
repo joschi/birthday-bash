@@ -19,6 +19,10 @@ Name the client interface, the expected result, and the events that must overlap
 
 For active playback, name a visible cue that confirms the Show Mode is running. Check that all expected Characters stay visible while they move.
 
+## CI build changes
+
+After you commit a change to the Makefile or CI build steps, run `scripts/check-clean.sh` before you push. It runs `make check-fast` on a temporary copy of `HEAD` with no generated frontend. Pass a revision to check a different tree.
+
 ## Browser tests
 
 Before the first local Playwright run, run `npm --prefix web run check:browsers` with permission to launch browsers. If a browser is missing, run `npm --prefix web run install:browsers`.
@@ -28,6 +32,10 @@ Finish local builds, including Linux builds under emulation, before running Play
 Run each new test by file before implementing its behavior. Confirm that the server starts, the fixture loads, and the test fails at the assertion for the requested behavior.
 
 For Stage motion, use the [Show Modes test](../../web/tests/show-modes.spec.ts) as the example. Reuse a Drawing that the test server accepts, check the upload result, and measure the rendered motion. For a pose change, compare the rendered shape independently of vertical bounce.
+
+After an edit that refreshes a preview, wait for the preview update to succeed. Check that the form is ready before you submit it. See the [joint update test](../../web/tests/stage-smoke.spec.ts).
+
+For a failure on the Ubuntu runner, open **Actions → CI** on GitHub. Select **Run workflow**, choose the branch, and enter a filename such as `stage-smoke.spec.ts`. If a test fails, download `playwright-failures` from the run. Open its `trace.zip` with `playwright show-trace` and read the matching `error-context.md`.
 
 ## Persistence tickets
 

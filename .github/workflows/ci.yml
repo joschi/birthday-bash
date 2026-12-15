@@ -4,6 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      browser_spec:
+        description: Browser test filename in web/tests
+        required: true
+        type: string
+        default: stage-smoke.spec.ts
 
 jobs:
   check:
@@ -25,16 +32,50 @@ jobs:
         run: npm --prefix web ci
 
       - name: Install Playwright browsers
+        if: github.event_name != 'workflow_dispatch'
         run: npm --prefix web run install:browsers -- --with-deps
 
       - name: Run checks
+        if: github.event_name != 'workflow_dispatch'
         run: make check
 
       - name: Check phone preview in WebKit
+        if: github.event_name != 'workflow_dispatch'
         run: npm --prefix web run --ignore-scripts test:e2e:webkit
+
+      - name: Run one browser test file
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: web
+        env:
+          BROWSER_SPEC: ${{ inputs.browser_spec }}
+        run: |
+          if [[ ! "$BROWSER_SPEC" =~ ^[a-zA-Z0-9_-]+\.spec\.ts$ || ! -f "tests/$BROWSER_SPEC" ]]; then
+            echo 'Enter the name of a .spec.ts file in web/tests.' >&2
+            exit 1
+          fi
+          case "$BROWSER_SPEC" in
+            join-webkit.spec.ts) browser=webkit; test_script=test:e2e:webkit ;;
+            stage-load.spec.ts) browser=chromium; test_script=test:stage-load ;;
+            *) browser=chromium; test_script=test:e2e ;;
+          esac
+          npm exec -- playwright install --with-deps "$browser"
+          pattern=${BROWSER_SPEC//./\\.}
+          npm run "$test_script" -- "/tests/${pattern}$"
+
+      - name: Upload browser failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-failures
+          path: |
+            web/test-results/**/trace.zip
+            web/test-results/**/error-context.md
+          if-no-files-found: ignore
+          retention-days: 7
 
   release:
     name: Check release bundle (${{ matrix.platform }})
+    if: github.event_name != 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:

@@ -25,6 +25,7 @@ export default defineConfig({
   outputDir: `test-results/${process.pid}`,
   timeout: 30_000,
   workers: process.env.CI ? 1 : undefined,
+  use: { trace: process.env.CI ? 'retain-on-failure' : 'off' },
   projects: [
     {
       name: 'chromium',
