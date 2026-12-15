@@ -52,6 +52,7 @@ export function mountStage(root: HTMLElement): () => void {
         <p class="stage-unlock-error" role="status" hidden></p>
         <button class="stage-unlock-btn" type="button">Start Stage &amp; Audio</button>
       </div>
+      <a class="source-link stage-source-link" href="/source">Source and license</a>
     </div>
   `;
 

@@ -18,9 +18,12 @@ test('stage renders WebGL2 canvas, QR code, audio unlock, and live WebSocket sta
   await page.goto('/stage');
 
   const overlay = page.getByTestId('audio-unlock-overlay');
+  const source = page.getByRole('link', { name: 'Source and license' });
   await expect(overlay).toBeVisible();
+  await expect(source).toBeVisible();
   await overlay.click();
   await expect(overlay).toBeHidden();
+  await expect(source).toBeHidden();
 
   await expect(page.getByTestId('ws-status')).toHaveText('Live');
   await expect(page.getByTestId('stage-count')).toHaveText('0/10 on Stage');
@@ -48,11 +51,19 @@ test('stage renders WebGL2 canvas, QR code, audio unlock, and live WebSocket sta
   await expect(
     page.getByRole('heading', { name: 'Join Birthday Bash' }),
   ).toBeVisible();
+  await source.click();
+  await expect(
+    page.getByRole('heading', { name: 'Source and license' }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('link', { name: 'Read the license' }),
+  ).toHaveAttribute('href', '/license.txt');
 
   await page.goto('/host');
   await expect(
     page.getByRole('heading', { name: 'Host Console' }),
   ).toBeVisible();
+  await expect(source).toBeVisible();
 
   expect(errors).toEqual([]);
 });

@@ -194,6 +194,7 @@ export function mountJoin(root: HTMLElement): () => void {
         </form>
         <p class="join-status" role="status"></p>
       </div>
+      <footer><a class="source-link" href="/source">Source and license</a></footer>
     </main>
   `;
 

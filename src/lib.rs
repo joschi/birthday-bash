@@ -21,7 +21,7 @@ use rusqlite::Connection;
 use rust_embed::Embed;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Semaphore, broadcast};
-use tower_http::services::ServeDir;
+use tower_http::services::{ServeDir, ServeFile};
 
 mod character;
 mod drawing;
@@ -194,12 +194,20 @@ pub async fn build_app_with_assets(
         drawing_workers: Arc::new(Semaphore::new(2)),
         host_sessions: Arc::new(host::Sessions::new()),
     };
+    let source_archive = assets_dir.join("birthday-bash-source.tar.gz");
+    let source_download = ServeFile::new(source_archive.clone());
 
     Ok(Router::new()
         .route("/", get(serve_spa_index))
         .route("/join", get(serve_spa_index))
         .route("/stage", get(serve_spa_index))
         .route("/host", get(serve_spa_index))
+        .route("/source", get(move || source_and_license(source_archive)))
+        .route_service("/source/birthday-bash-source.tar.gz", source_download)
+        .route(
+            "/license.txt",
+            get(|| async { include_str!("../LICENSE.txt") }),
+        )
         .route("/api/room", get(get_room_state))
         .merge(host::routes(state.clone()))
         .route(
@@ -485,6 +493,36 @@ async fn serve_spa_index() -> Response {
         Some(content) => Html(content.data.into_owned()).into_response(),
         None => (StatusCode::NOT_FOUND, "missing index.html").into_response(),
     }
+}
+
+async fn source_and_license(archive: PathBuf) -> Html<String> {
+    let source = if tokio::fs::metadata(archive)
+        .await
+        .is_ok_and(|metadata| metadata.is_file())
+    {
+        r#"<p><a href="/source/birthday-bash-source.tar.gz" download>Download the source for this release</a></p>"#
+    } else {
+        "<p>The source archive is included in the release bundle.</p>"
+    };
+    Html(format!(
+        r#"<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Source and license · Birthday Bash</title>
+  <link rel="icon" href="data:,">
+</head>
+<body>
+  <main>
+    <h1>Source and license</h1>
+    <p>Birthday Bash is available under the GNU Affero General Public License, version 3 or later. You can share it under this license. It comes without warranty.</p>
+    <p><a href="/license.txt">Read the license</a></p>
+    {source}
+  </main>
+</body>
+</html>"#
+    ))
 }
 
 async fn serve_asset_file(AxumPath(file): AxumPath<String>) -> Response {

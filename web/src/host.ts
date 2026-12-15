@@ -74,6 +74,7 @@ export function mountHost(root: HTMLElement): () => void {
           </section>
         </div>
       </fieldset>
+      <footer><a class="source-link" href="/source">Source and license</a></footer>
     </main>
   `;
 

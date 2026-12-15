@@ -8,6 +8,10 @@ Run the server and connect the phones and Chromecast receiver to the same Wi-Fi 
 
 The runtime uses the macOS system frameworks on Apple silicon and the standard GNU system libraries on Linux x86_64. The bundle includes the frontend, starter assets, pose model, and ONNX Runtime libraries. Python, Node.js, Docker, OpenCV, and HEIF libraries are unnecessary on the host.
 
+## Source and license
+
+Birthday Bash is licensed under the GNU Affero General Public License, version 3 or later. See `LICENSE.txt`. The bundle includes its application source in `assets/birthday-bash-source.tar.gz`. Open **Source and license** in the app to download the archive from the same server. See `assets/README.md` and `licenses/` for the starter asset and ONNX Runtime terms.
+
 ## Build and check from a checkout
 
 Build separately on Linux x86_64 and macOS arm64. Use the oldest OS version you plan to support for each build. Use the same source, Rust and Node.js toolchains, OS SDK, and pose model for repeat builds. Prepare the pose model with `scripts/pose/README.md`. Put it in `assets/drawn_humanoid_pose.onnx` or set `BIRTHDAY_BASH_POSE_MODEL` to its path. Keep a SHA-256 digest of that file with the build records.

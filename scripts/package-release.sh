@@ -77,18 +77,36 @@ for asset in README.md backdrops motion music props; do
     cp -R "assets/$asset" "$bundle/assets/"
 done
 cp "$model" "$bundle/assets/drawn_humanoid_pose.onnx"
+cp LICENSE.txt "$bundle/"
 cp docs/release.md "$bundle/README.md"
 
-# Use stable order, permissions, ownership, and archive timestamps.
-cd "$work"
-find "$name" -name .DS_Store -delete
-find "$name" -type d -exec chmod 755 {} +
-find "$name" -type f -exec chmod 644 {} +
-chmod 755 "$bundle/birthday-bash"
-TZ=UTC find "$name" -exec touch -h -t 200001010000 {} +
-export COPYFILE_DISABLE=1
-find "$name" -print | LC_ALL=C sort | \
-    tar -c --format ustar --no-recursion "${tar_owner[@]}" -f "$name.tar" -T -
-gzip -n "$name.tar"
-mv "$name.tar.gz" "$out/"
+source_name=birthday-bash-source
+source_dir=$work/$source_name
+mkdir -p "$source_dir/scripts/pose" "$source_dir/web"
+cp -R LICENSE.txt Cargo.toml Cargo.lock Makefile build.rs GLOSSARY.md \
+    src tests docs "$bundle/assets" "$source_dir/"
+cp scripts/*.sh "$source_dir/scripts/"
+cp scripts/pose/*.{md,py,txt} "$source_dir/scripts/pose/"
+cp -R web/index.html web/*.{json,ts} web/src web/tests "$source_dir/web/"
+
+archive_directory() (
+    cd "$work"
+    local directory=$1
+    shift
+    # Use stable order, permissions, ownership, and timestamps.
+    find "$directory" -name .DS_Store -delete
+    find "$directory" -type d -exec chmod 755 {} +
+    find "$directory" -type f -exec chmod 644 {} +
+    chmod 755 "$@"
+    TZ=UTC find "$directory" -exec touch -h -t 200001010000 {} +
+    export COPYFILE_DISABLE=1
+    find "$directory" -print | LC_ALL=C sort | \
+        tar -c --format ustar --no-recursion "${tar_owner[@]}" -f "$directory.tar" -T -
+    gzip -n "$directory.tar"
+)
+
+archive_directory "$source_name" "$source_dir"/scripts/*.sh
+mv "$work/$source_name.tar.gz" "$bundle/assets/"
+archive_directory "$name" "$name/birthday-bash"
+mv "$work/$name.tar.gz" "$out/"
 printf '%s/%s.tar.gz\n' "$out" "$name"

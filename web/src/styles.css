@@ -122,6 +122,23 @@ body,
   gap: 16px;
 }
 
+.source-link {
+  color: #b7c1dc;
+  font-size: 0.875rem;
+  text-underline-offset: 0.2em;
+}
+
+.stage-source-link {
+  position: absolute;
+  right: 24px;
+  bottom: 20px;
+  z-index: 20;
+}
+
+.stage-unlock-overlay[hidden] + .stage-source-link {
+  display: none;
+}
+
 .card {
   background: #1d2036;
   border: 1px solid #2e3354;

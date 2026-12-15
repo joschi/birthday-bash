@@ -3,6 +3,7 @@ set -euo pipefail
 
 fixture=${2:-$(cd "$(dirname "$0")/.." && pwd)/tests/fixtures/pose/upright.jpg}
 fixture="$(cd "$(dirname "$fixture")" && pwd)/$(basename "$fixture")"
+license="$(cd "$(dirname "$0")/.." && pwd)/LICENSE.txt"
 archive=${1:?Pass the release archive to check.}
 work=$(mktemp -d)
 server=
@@ -34,6 +35,19 @@ fi
 for route in join host stage; do
     curl -fsS --max-time 10 "$url/$route" -o "$route.html"
     grep -q 'Birthday Bash' "$route.html"
+done
+curl -fsS --max-time 10 "$url/source" -o source.html
+grep -q 'href="/source/birthday-bash-source.tar.gz"' source.html
+curl -fsS --max-time 10 "$url/license.txt" -o license.txt
+cmp "$license" license.txt
+cmp "$license" "$bundle/LICENSE.txt"
+curl -fsS --max-time 30 "$url/source/birthday-bash-source.tar.gz" -o source.tar.gz
+cmp "$bundle/assets/birthday-bash-source.tar.gz" source.tar.gz
+tar -xzf source.tar.gz
+cmp "$license" birthday-bash-source/LICENSE.txt
+cmp "$bundle/assets/drawn_humanoid_pose.onnx" birthday-bash-source/assets/drawn_humanoid_pose.onnx
+for source in Cargo.lock src/main.rs web/package-lock.json web/src/main.ts scripts/package-release.sh; do
+    test -s "birthday-bash-source/$source"
 done
 # Request the script named by the embedded HTML.
 script=$(sed -n 's|.*src="\(/assets/[^" ]*\.js\)".*|\1|p' stage.html)
