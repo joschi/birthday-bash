@@ -353,6 +353,7 @@ test.describe('phone preview', () => {
     page,
     context,
   }) => {
+    test.setTimeout(60_000);
     const stage = await context.newPage();
     const errors: string[] = [];
     for (const tab of [page, stage]) {

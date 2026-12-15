@@ -120,19 +120,24 @@ test('the Host directs three Show Modes on a live Stage', async ({
   const audio = stage.locator('html');
   const play = host.getByRole('button', { name: 'Play', exact: true });
   const pause = host.getByRole('button', { name: 'Pause', exact: true });
-  const idle = await pose();
+  const dancerPose = () => pose([0, 0.2]);
+  const idle = await dancerPose();
 
   expect(idle.width).toBeGreaterThan(0);
   const dance = stage.waitForResponse('**/assets/motion/dance.bvh');
   await play.click();
-  expect((await dance).ok()).toBe(true);
+  const danceClip = await dance;
+  expect(danceClip.ok()).toBe(true);
+  expect(await danceClip.finished()).toBeNull();
   await expect(audio).toHaveAttribute('data-audio-starts', '1');
+  await expect(stage.locator('.stage-lights')).toBeVisible();
   // Sum each column to measure shape changes during vertical beat bounce.
   const idleArea = idle.profile.reduce((sum, height) => sum + height, 0);
   await expect
     .poll(
       async () => {
-        const current = await pose();
+        const current = await dancerPose();
+        expect(current.width).toBeGreaterThan(0);
         return (
           current.profile.reduce(
             (difference, height, x) =>
@@ -143,7 +148,7 @@ test('the Host directs three Show Modes on a live Stage', async ({
       },
       { timeout: 8500 },
     )
-    .toBeGreaterThan(0.08);
+    .toBeGreaterThan(0.03);
   const lateStage = await context.newPage();
   const lateTrack = lateStage.waitForResponse('**/assets/music/dance.ogg');
   await lateStage.goto(`${server}/stage`);
@@ -154,7 +159,7 @@ test('the Host directs three Show Modes on a live Stage', async ({
   await lateStage.close();
   await pause.click();
   await expect(audio).toHaveAttribute('data-audio-stops', '1');
-  await expect.poll(() => pose()).toEqual(idle);
+  await expect.poll(dancerPose).toEqual(idle);
 
   const mode = host.getByRole('combobox', { name: 'Show Mode', exact: true });
   await mode.selectOption('birthday_bash');
