@@ -9,15 +9,21 @@ A raw photograph of a hand-drawn figure on paper, uploaded by a player.
 _Avoid_: Sketch, scan, photo, image
 
 **Rig**:
-The extracted RGBA cutout texture, 2D triangular mesh, and articulated skeleton (**Humanoid Rig** or **Wobble Rig**) derived from a **Drawing**.
+The extracted RGBA cutout texture, 2D triangular mesh, and articulated skeleton derived from a **Drawing**.
 _Avoid_: Model, puppet, sprite
 
 **Humanoid Rig**:
 A 17-joint skeletal **Rig** mapped to human-like anatomy (head, torso, arms, legs) for full motion retargeting.
 _Avoid_: Human skeleton, full rig
 
+**Four-Leg Rig**:
+A **Rig** for an animal **Drawing** with four articulated legs.
+
+**Winged Rig**:
+A **Rig** for an animal **Drawing** with two articulated legs and two articulated wings or flippers.
+
 **Wobble Rig**:
-A 3-bone squash-and-stretch fallback **Rig** used for non-humanoid **Drawings** or when pose detection has low confidence.
+A 3-bone squash-and-stretch **Rig** for **Drawings** that have no suitable articulated fit.
 _Avoid_: Blob rig, simple rig, fallback skeleton
 
 **Character**:
