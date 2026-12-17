@@ -192,7 +192,7 @@ dependencies = [
  "mime_guess",
  "ort",
  "qrcode",
- "rand 0.9.5",
+ "rand 0.10.5",
  "rusqlite",
  "rust-embed",
  "serde",
