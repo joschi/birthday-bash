@@ -4,7 +4,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use axum::Json;
-use axum::extract::{Multipart, Path as AxumPath, State};
+use axum::extract::{Multipart, Path as AxumPath, Query, State};
 use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use serde::{Deserialize, Serialize};
@@ -33,6 +33,7 @@ pub(super) struct Preview {
     texture_url: String,
     rig_type: RigKind,
     bones: Vec<Bone>,
+    uncertain_joints: Vec<&'static str>,
     origin: [u32; 2],
     drawing_size: [u32; 2],
 }
@@ -40,10 +41,17 @@ pub(super) struct Preview {
 #[derive(Serialize, Deserialize)]
 struct Revision {
     rig_type: RigKind,
+    update_character: Option<bool>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct UploadOptions {
+    update_character: Option<bool>,
 }
 
 pub(super) async fn upload(
     State(state): State<AppState>,
+    Query(options): Query<UploadOptions>,
     form: Multipart,
 ) -> Result<(StatusCode, Json<Preview>), UploadError> {
     let _request = drawing_request(&state)?;
@@ -58,6 +66,7 @@ pub(super) async fn upload(
             drawing.clone(),
             state.pose_detector.as_ref(),
             &PreviewOptions::default(),
+            options.update_character != Some(true),
         )
         .ok_or(RETRY)?;
         fs::create_dir(&directory).map_err(internal_error)?;
@@ -68,7 +77,7 @@ pub(super) async fn upload(
         };
         let result = cache()
             .map_err(internal_error)
-            .and_then(|()| write_preview(&directory, id, cutout));
+            .and_then(|()| write_preview(&directory, id, cutout, options.update_character));
         if result.is_err() {
             remove_failed_assets(&directory);
         }
@@ -101,9 +110,14 @@ pub(super) async fn reprocess(
             .decode()
             .map_err(internal_error)?
             .into_rgba8();
-        let cutout =
-            drawing::process(drawing, state.pose_detector.as_ref(), &options).ok_or(RETRY)?;
-        write_preview(&draft, id, cutout).map(Json)
+        let cutout = drawing::process(
+            drawing,
+            state.pose_detector.as_ref(),
+            &options,
+            options.update_character != Some(true),
+        )
+        .ok_or(RETRY)?;
+        write_preview(&draft, id, cutout, options.update_character).map(Json)
     })
     .await
     .map_err(internal_error)?
@@ -130,12 +144,14 @@ fn write_preview(
     draft: &Path,
     id: String,
     cutout: drawing::ProcessedDrawing,
+    update_character: Option<bool>,
 ) -> Result<Preview, UploadError> {
     let revision = random_id();
     let directory = draft.join(&revision);
     fs::create_dir(&directory).map_err(internal_error)?;
     let metadata = Revision {
         rig_type: cutout.rig.kind,
+        update_character,
     };
     let write = || -> Result<()> {
         character::write_rig(&directory, &cutout)?;
@@ -156,6 +172,7 @@ fn write_preview(
         revision,
         rig_type: metadata.rig_type,
         bones: cutout.rig.bones,
+        uncertain_joints: cutout.rig.uncertain_joints,
         origin: cutout.origin,
         drawing_size: cutout.drawing_size,
     })
@@ -184,6 +201,15 @@ pub(super) async fn commit(
             fs::File::open(revision.join("revision.json")).map_err(preview_io_error)?,
         )
         .map_err(internal_error)?;
+        if metadata
+            .update_character
+            .is_some_and(|update| update != commit.target.is_some())
+        {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Refresh the preview and try again.",
+            ));
+        }
         let drawing_file = if draft.join(DRAWING_JPEG).is_file() {
             DRAWING_JPEG
         } else {

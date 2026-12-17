@@ -168,6 +168,10 @@ export function mountJoin(root: HTMLElement): () => void {
         </form>
         <form class="join-form join-preview" hidden>
           <canvas class="drawing-preview" aria-label="Drawing preview"></canvas>
+          <div class="joint-check" hidden>
+            <strong>Joints to check</strong>
+            <ul></ul>
+          </div>
           <fieldset class="preview-controls">
             <label>
               Character name (optional)
@@ -206,6 +210,8 @@ export function mountJoin(root: HTMLElement): () => void {
     '.preview-controls',
   );
   const choice = requireElement<HTMLFieldSetElement>(form, '.character-choice');
+  const jointCheck = requireElement<HTMLElement>(form, '.joint-check');
+  const jointList = requireElement<HTMLUListElement>(jointCheck, 'ul');
   const name = requireElement<HTMLInputElement>(form, '[name="name"]');
   const rig = requireElement<HTMLSelectElement>(form, '[name="rig"]');
   const sensitivity = requireElement<HTMLInputElement>(
@@ -256,9 +262,16 @@ export function mountJoin(root: HTMLElement): () => void {
     canvas.setEnabled(!busy && !dirty);
   }
 
-  function showChoice() {
-    choice.hidden = publisher.current === undefined;
-    update.checked = publisher.current !== undefined;
+  function showJointCheck({ uncertain_joints }: DrawingPreview) {
+    jointCheck.hidden = !uncertain_joints.length;
+    jointList.replaceChildren(
+      ...uncertain_joints.map((joint) => {
+        const item = document.createElement('li');
+        item.textContent =
+          joint[0].toUpperCase() + joint.slice(1).replaceAll('_', ' ');
+        return item;
+      }),
+    );
   }
 
   function showError(error: unknown) {
@@ -282,11 +295,13 @@ export function mountJoin(root: HTMLElement): () => void {
           rotation_steps: rotation,
           threshold_offset: sensitivity.valueAsNumber,
           rig_type: rigType,
+          update_character: update.checked,
           nudged_joints: rigType && nudges[rigType],
         },
         signal,
       );
       await canvas.show(updated);
+      showJointCheck(updated);
       preview = updated;
       rig.value = updated.rig_type;
       renderedRotation = rotation;
@@ -315,8 +330,13 @@ export function mountJoin(root: HTMLElement): () => void {
       status.textContent = 'Preparing the Drawing…';
       try {
         data.set('drawing', await normalizeDrawing(file), 'drawing.jpg');
-        const draft = await post<DrawingPreview>('/api/previews', data, signal);
+        update.checked = publisher.current !== undefined;
+        const url = update.checked
+          ? '/api/previews?update_character=true'
+          : '/api/previews';
+        const draft = await post<DrawingPreview>(url, data, signal);
         await canvas.show(draft);
+        showJointCheck(draft);
         form.hidden = false;
         preview = draft;
         rotation = 0;
@@ -328,7 +348,7 @@ export function mountJoin(root: HTMLElement): () => void {
         nudges.wobble = {};
         dirty = false;
         name.value = publisher.current?.name ?? '';
-        showChoice();
+        choice.hidden = publisher.current === undefined;
         upload.reset();
         status.textContent = 'Drag a joint to move it.';
       } catch (error) {
@@ -379,6 +399,7 @@ export function mountJoin(root: HTMLElement): () => void {
     { signal },
   );
 
+  choice.addEventListener('change', () => void bake(), { signal });
   retryPreview.addEventListener('click', () => void bake(), { signal });
 
   form.addEventListener(
@@ -395,7 +416,7 @@ export function mountJoin(root: HTMLElement): () => void {
           name.value,
           update.checked,
         );
-        showChoice();
+        choice.hidden = publisher.current === undefined;
         name.value = character.name;
         status.textContent =
           character.slot === null

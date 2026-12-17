@@ -372,7 +372,9 @@ test.describe('phone preview', () => {
     const rigType = page.getByLabel('Rig type', { exact: true });
     const name = page.getByLabel('Character name');
     const pickDrawing = async (): Promise<DrawingPreview> => {
-      const upload = page.waitForResponse('**/api/previews');
+      const upload = page.waitForResponse(
+        (response) => new URL(response.url()).pathname === '/api/previews',
+      );
       await page
         .getByLabel('Take or choose a picture')
         .setInputFiles('../tests/fixtures/pose/non-humanoid.png');
@@ -413,6 +415,10 @@ test.describe('phone preview', () => {
     await expect(send).toBeEnabled();
     await rigType.selectOption('humanoid');
     await expect(send).toBeEnabled();
+    await expect(
+      page.getByText('Joints to check', { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText('Left wrist', { exact: true })).toBeVisible();
     const original = await publish();
     expect(original.rig_type).toBe('humanoid');
     const originalRig: Rig = await (
@@ -432,6 +438,9 @@ test.describe('phone preview', () => {
     await expect(send).toBeEnabled();
     await rigType.selectOption('humanoid');
     await expect(send).toBeEnabled();
+    await expect(
+      page.getByText('Joints to check', { exact: true }),
+    ).toBeHidden();
     await preview.scrollIntoViewIfNeeded();
     const bounds = await preview.boundingBox();
     if (!bounds) throw new Error('Drawing preview is missing');

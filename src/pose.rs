@@ -50,13 +50,30 @@ pub struct PoseDetection {
 
 impl PoseDetection {
     pub(super) fn is_confident(&self) -> bool {
+        self.is_valid() && self.has_confident_keypoints_in(|_| true)
+    }
+
+    fn is_valid(&self) -> bool {
         (MIN_DETECTION_CONFIDENCE..=1.0).contains(&self.confidence)
             && self.keypoints.iter().all(|point| {
                 point.x.is_finite()
                     && point.y.is_finite()
                     && (0.0..=1.0).contains(&point.confidence)
             })
-            && self.has_confident_keypoints_in(|_| true)
+    }
+
+    pub(super) fn has_confident_torso(&self, includes: impl Fn(&Keypoint) -> bool) -> bool {
+        use Joint::*;
+
+        self.is_valid()
+            && [LeftShoulder, RightShoulder, LeftHip, RightHip]
+                .iter()
+                .filter(|&&joint| {
+                    let point = &self.keypoints[joint as usize];
+                    point.is_confident() && includes(point)
+                })
+                .count()
+                >= 3
     }
 
     pub(super) fn has_confident_keypoints_in(&self, includes: impl Fn(&Keypoint) -> bool) -> bool {
@@ -64,7 +81,7 @@ impl PoseDetection {
 
         let visible = self
             .keypoints
-            .map(|point| point.confidence >= MIN_KEYPOINT_CONFIDENCE && includes(&point));
+            .map(|point| point.is_confident() && includes(&point));
         let limbs = [
             [LeftElbow, LeftWrist],
             [RightElbow, RightWrist],
@@ -92,6 +109,12 @@ pub struct Keypoint {
     pub x: f32,
     pub y: f32,
     pub confidence: f32,
+}
+
+impl Keypoint {
+    pub(super) fn is_confident(&self) -> bool {
+        self.confidence >= MIN_KEYPOINT_CONFIDENCE
+    }
 }
 
 /// Pose detector for the static, single-class YOLOv8 ONNX export.
@@ -248,6 +271,7 @@ impl OrtPoseDetector {
         );
         let candidates = *candidates as usize;
         let mut best = None::<PoseDetection>;
+        let mut partial = None::<PoseDetection>;
         let x = |coordinate: f32| {
             ((coordinate - pad_x as f32) * width as f32 / resized_width as f32)
                 .clamp(0.0, width as f32)
@@ -293,11 +317,20 @@ impl OrtPoseDetector {
                 confidence,
                 keypoints,
             };
-            if bounds.left < bounds.right && bounds.top < bounds.bottom && pose.is_confident() {
-                best = Some(pose);
+            if bounds.left < bounds.right && bounds.top < bounds.bottom {
+                if pose.is_confident() {
+                    best = Some(pose);
+                } else if best.is_none()
+                    && pose.has_confident_torso(|_| true)
+                    && partial
+                        .as_ref()
+                        .is_none_or(|other| other.confidence < confidence)
+                {
+                    partial = Some(pose);
+                }
             }
         }
-        Ok(best)
+        Ok(best.or(partial))
     }
 }
 

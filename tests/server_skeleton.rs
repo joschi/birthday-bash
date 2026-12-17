@@ -517,6 +517,59 @@ async fn a_solid_figure_on_shadowed_paper_joins_stage() {
 
 #[tokio::test]
 #[ignore = "requires a locally trained pose model"]
+async fn real_model_fits_the_torso_and_limbs_in_new_previews() -> anyhow::Result<()> {
+    let model = std::env::var_os("BIRTHDAY_BASH_POSE_MODEL")
+        .unwrap_or_else(|| "assets/drawn_humanoid_pose.onnx".into());
+    let detector = Arc::new(birthday_bash::OrtPoseDetector::load(model)?);
+    let dir = TempDir::new()?;
+    let app = build_app(
+        AppConfig {
+            data_dir: dir.path().to_path_buf(),
+            join_url: "http://127.0.0.1:8080/join".into(),
+            host_pin: None,
+        },
+        detector,
+    )
+    .await?;
+    let stick = include_bytes!("../.scratch/birthday-bash/evidence/stick-figure-dance/drawing.jpg");
+    for (name, drawing) in [
+        ("upright", &include_bytes!("fixtures/pose/upright.jpg")[..]),
+        ("stick figure", &stick[..]),
+    ] {
+        let response = upload_drawing_to(app.clone(), "/api/previews", drawing).await;
+        assert_eq!(response.status(), StatusCode::CREATED, "{name}");
+        let preview = json_body(response).await;
+        assert_eq!(preview["rig_type"], "humanoid", "{name}");
+        let texture = get(app.clone(), preview["texture_url"].as_str().unwrap()).await;
+        let texture = image::load_from_memory(&texture)?.to_rgba8();
+        let bones = preview["bones"].as_array().unwrap();
+        for index in [5, 6, 9, 10, 11, 12, 15, 16] {
+            let bone = &bones[index];
+            let [x, y]: [f64; 2] = serde_json::from_value(bone["position"].clone())?;
+            let [x, y] = [x.round() as u32, y.round() as u32];
+            assert!(
+                texture
+                    .get_pixel_checked(x, y)
+                    .is_some_and(|pixel| pixel[3] != 0),
+                "{name}: {} at ({x}, {y}) is outside the cutout",
+                bone["name"]
+            );
+        }
+        let position = |index: usize| bones[index]["position"][0].as_f64().unwrap();
+        if name == "stick figure" {
+            let max_spacing = f64::from(texture.width()) * 0.1;
+            assert!(
+                (position(5) - position(6)).abs() <= max_spacing,
+                "{bones:?}"
+            );
+            assert!((position(11) - position(12)).abs() <= max_spacing);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a locally trained pose model"]
 async fn real_model_selects_the_rig_for_uploaded_drawings() -> anyhow::Result<()> {
     let model = std::env::var_os("BIRTHDAY_BASH_POSE_MODEL")
         .unwrap_or_else(|| "assets/drawn_humanoid_pose.onnx".into());
@@ -726,7 +779,8 @@ async fn touching_arms_use_separate_limb_layers() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-async fn low_confidence_keypoints_select_the_wobble_rig() -> anyhow::Result<()> {
+async fn new_previews_mark_weak_limb_joints_and_replacements_keep_the_old_fit() -> anyhow::Result<()>
+{
     use birthday_bash::{BoundingBox, Keypoint, PoseDetection, PoseDetector};
 
     struct LowConfidencePose;
@@ -743,7 +797,11 @@ async fn low_confidence_keypoints_select_the_wobble_rig() -> anyhow::Result<()> 
                 confidence: 0.9,
                 keypoints: std::array::from_fn(|index| Keypoint {
                     x: width / 2.0,
-                    y: height / 2.0,
+                    y: match index {
+                        0..=4 => height * 0.25,
+                        5 | 6 => height * 0.375,
+                        _ => height * 0.6,
+                    },
                     confidence: match index {
                         0..=6 | 11 | 12 => 0.9,
                         _ => 0.2,
@@ -768,6 +826,105 @@ async fn low_confidence_keypoints_select_the_wobble_rig() -> anyhow::Result<()> 
     let character: serde_json::Value =
         serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
     assert_eq!(character["rig_type"], "wobble");
+
+    let mut figure = image::GrayImage::from_pixel(320, 240, image::Luma([255]));
+    use imageproc::drawing::{draw_filled_circle_mut, draw_filled_rect_mut, draw_line_segment_mut};
+    draw_filled_circle_mut(&mut figure, (160, 60), 21, image::Luma([0]));
+    draw_filled_rect_mut(
+        &mut figure,
+        imageproc::rect::Rect::at(155, 70).of_size(10, 78),
+        image::Luma([0]),
+    );
+    for offset in -2..=2 {
+        let x = (160 + offset) as f32;
+        draw_line_segment_mut(&mut figure, (x, 90.0), (105.0, 115.0), image::Luma([0]));
+        draw_line_segment_mut(&mut figure, (x, 90.0), (215.0, 115.0), image::Luma([0]));
+        draw_line_segment_mut(&mut figure, (x, 144.0), (125.0, 198.0), image::Luma([0]));
+        draw_line_segment_mut(&mut figure, (x, 144.0), (195.0, 198.0), image::Luma([0]));
+    }
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    figure.write_to(&mut bytes, image::ImageFormat::Png)?;
+    let response = upload_drawing_to(app.clone(), "/api/previews", bytes.get_ref()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let preview = json_body(response).await;
+    assert_eq!(preview["rig_type"], "humanoid");
+    let uncertain = preview["uncertain_joints"].as_array().unwrap();
+    assert!(uncertain.contains(&serde_json::json!("left_wrist")));
+    assert!(!uncertain.contains(&serde_json::json!("nose")));
+
+    let draft = format!("/api/previews/{}", preview["id"].as_str().unwrap());
+    let origin: [f64; 2] = serde_json::from_value(preview["origin"].clone())?;
+    let nudged = post_json(
+        app.clone(),
+        &draft,
+        serde_json::json!({
+            "rig_type": "humanoid",
+            "update_character": false,
+            "nudged_joints": {"left_wrist": [212, 114]},
+        }),
+    )
+    .await;
+    assert_eq!(nudged.status(), StatusCode::OK);
+    let nudged = json_body(nudged).await;
+    assert!(
+        !nudged["uncertain_joints"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("left_wrist"))
+    );
+    let response = post_json(
+        app.clone(),
+        &format!("{draft}/commit"),
+        serde_json::json!({
+            "revision": nudged["revision"],
+            "submission": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "name": "Corrected Rig",
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let corrected = json_body(response).await;
+    let rig = get(app.clone(), corrected["rig_url"].as_str().unwrap()).await;
+    let rig: serde_json::Value = serde_json::from_slice(&rig)?;
+    assert_eq!(
+        rig["bones"][9]["position"],
+        serde_json::json!([212.0 - origin[0], 114.0 - origin[1]])
+    );
+
+    let legacy = post_json(
+        app.clone(),
+        &draft,
+        serde_json::json!({"update_character": true}),
+    )
+    .await;
+    assert_eq!(legacy.status(), StatusCode::OK);
+    let legacy = json_body(legacy).await;
+    assert_eq!(legacy["rig_type"], "wobble");
+    assert_eq!(legacy["uncertain_joints"], serde_json::json!([]));
+    let response = post_json(
+        app.clone(),
+        &format!("{draft}/commit"),
+        serde_json::json!({
+            "revision": legacy["revision"],
+            "submission": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "name": "Replacement Rig",
+            "target": {"id": corrected["id"], "edit_key": corrected["edit_key"]},
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let replacement = json_body(response).await;
+    assert_eq!(replacement["id"], corrected["id"]);
+    assert_eq!(replacement["rig_type"], "wobble");
+    assert_eq!(
+        json_body(
+            app.clone()
+                .oneshot(Request::get("/api/room").body(Body::empty()).unwrap())
+                .await?
+        )
+        .await["characters"][0]["rig_type"],
+        "wobble"
+    );
 
     let response = upload_drawing(app, &shadowed_paper(false)).await;
     assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);

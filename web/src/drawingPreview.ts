@@ -10,6 +10,7 @@ export interface DrawingPreview {
   texture_url: string;
   rig_type: RigType;
   bones: RigBone[];
+  uncertain_joints: string[];
   origin: Point;
   drawing_size: Point;
 }
@@ -24,6 +25,7 @@ export function previewCanvas(
 
   let texture: HTMLImageElement | undefined;
   let bones: RigBone[] = [];
+  let uncertain = new Set<string>();
   let drag:
     | { pointer: number; index: number; start: Point; point: Point }
     | undefined;
@@ -68,12 +70,19 @@ export function previewCanvas(
         ];
       }
     }
-    ctx.fillStyle = '#ffcb63';
-    for (const handle of handles) {
+    for (const [index, [x, y]] of handles.entries()) {
+      const needsCheck = uncertain.has(bones[index].name);
+      ctx.fillStyle = needsCheck ? '#ff795f' : '#ffcb63';
       ctx.beginPath();
-      ctx.arc(...handle, 5 * scale, 0, 2 * Math.PI);
+      ctx.arc(x, y, (needsCheck ? 7 : 5) * scale, 0, 2 * Math.PI);
       ctx.fill();
       ctx.stroke();
+      if (needsCheck) {
+        ctx.beginPath();
+        ctx.moveTo(x, y - 3 * scale);
+        ctx.lineTo(x, y + 3 * scale);
+        ctx.stroke();
+      }
     }
   };
 
@@ -132,6 +141,7 @@ export function previewCanvas(
     drag = undefined;
     if (event.type === 'pointerup' && point !== bones[index].position) {
       bones[index] = { ...bones[index], position: point };
+      uncertain.delete(bones[index].name);
       onNudge(bones[index].name, point);
     }
     draw();
@@ -147,6 +157,7 @@ export function previewCanvas(
       await image.decode();
       signal.throwIfAborted();
       bones = [...preview.bones];
+      uncertain = new Set(preview.uncertain_joints);
       texture = image;
       canvas.width = image.naturalWidth;
       canvas.height = image.naturalHeight;

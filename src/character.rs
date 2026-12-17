@@ -99,6 +99,7 @@ pub(super) async fn upload(
             drawing,
             state.pose_detector.as_ref(),
             &PreviewOptions::default(),
+            false,
         )
         .ok_or(unreadable)?;
         let drawing_file = drawing_file(format);

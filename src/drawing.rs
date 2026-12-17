@@ -30,6 +30,7 @@ pub(super) struct PreviewOptions {
     pub rotation_steps: u8,
     pub threshold_offset: i16,
     pub rig_type: Option<RigKind>,
+    pub update_character: Option<bool>,
     pub nudged_joints: HashMap<String, [f64; 2]>,
 }
 
@@ -37,6 +38,7 @@ pub(super) fn process(
     drawing: RgbaImage,
     detector: &dyn PoseDetector,
     options: &PreviewOptions,
+    improved_fit: bool,
 ) -> Option<ProcessedDrawing> {
     let drawing = match options.rotation_steps {
         1 => imageops::rotate90(&drawing),
@@ -45,7 +47,9 @@ pub(super) fn process(
         _ => drawing,
     };
     let pose = match detector.detect(&DynamicImage::ImageRgba8(drawing.clone()).into_rgb8()) {
-        Ok(pose) => pose.filter(|pose| pose.is_confident()),
+        Ok(pose) => pose.filter(|pose| {
+            pose.is_confident() || (improved_fit && pose.has_confident_torso(|_| true))
+        }),
         Err(error) => {
             tracing::warn!(%error, "Could not detect a pose for the Drawing");
             None
@@ -64,6 +68,7 @@ pub(super) fn process(
         pose.as_ref(),
         options.rig_type,
         &options.nudged_joints,
+        improved_fit,
     )?;
     Some(ProcessedDrawing {
         texture,

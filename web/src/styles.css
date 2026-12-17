@@ -209,6 +209,18 @@ body,
   touch-action: none;
 }
 
+.joint-check {
+  font-size: 0.875rem;
+}
+
+.joint-check ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 4px 0 0;
+  padding-left: 1.25rem;
+}
+
 .preview-controls,
 .character-choice {
   display: grid;

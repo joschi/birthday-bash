@@ -12,6 +12,8 @@ pub(super) struct Rig {
     #[serde(skip)]
     pub kind: RigKind,
     pub bones: Vec<Bone>,
+    #[serde(skip)]
+    pub uncertain_joints: Vec<&'static str>,
     mesh: Mesh,
 }
 
@@ -104,6 +106,7 @@ impl Rig {
         pose: Option<&PoseDetection>,
         requested_kind: Option<RigKind>,
         nudged_joints: &HashMap<String, [f64; 2]>,
+        improved_fit: bool,
     ) -> Option<Self> {
         let mut mesh = Mesh::from_texture(texture)?;
         let width = f64::from(texture.width());
@@ -118,11 +121,13 @@ impl Rig {
             })
         };
         let to_texture = |point: &Keypoint| [f64::from(point.x) - left, f64::from(point.y) - top];
+        let in_cutout = |point: &Keypoint| {
+            let [x, y] = to_texture(point);
+            (0.0..width).contains(&x) && (0.0..height).contains(&y)
+        };
         let detected = pose.filter(|pose| {
-            pose.has_confident_keypoints_in(|point| {
-                let [x, y] = to_texture(point);
-                (0.0..width).contains(&x) && (0.0..height).contains(&y)
-            })
+            pose.has_confident_keypoints_in(in_cutout)
+                || (improved_fit && pose.has_confident_torso(in_cutout))
         });
         let kind = requested_kind.unwrap_or(if detected.is_some() {
             RigKind::Humanoid
@@ -130,11 +135,36 @@ impl Rig {
             RigKind::Wobble
         });
         if kind == RigKind::Humanoid {
-            let defaults = detected.map_or_else(
-                || DEFAULT_HUMANOID.map(|[x, y]| [x * width, y * height]),
-                |pose| pose.keypoints.each_ref().map(to_texture),
-            );
-            let joints = std::array::from_fn(|index| nudge(JOINTS[index].0, defaults[index]));
+            let mut uncertain_joints = Vec::new();
+            let narrow_torso = detected
+                .filter(|_| improved_fit)
+                .and_then(|pose| fit_narrow_torso(texture, pose, to_texture));
+            let joints = std::array::from_fn(|index| {
+                let name = JOINTS[index].0;
+                let [x, y] = DEFAULT_HUMANOID[index];
+                let default = [x * width, y * height];
+                let point = detected.map(|pose| &pose.keypoints[index]);
+                if !improved_fit || nudged_joints.contains_key(name) {
+                    return nudge(name, point.map_or(default, to_texture));
+                }
+
+                let reliable = point.filter(|point| point.is_confident());
+                let position = reliable.map_or(default, to_texture);
+                let torso_joint = match index {
+                    5 | 6 => narrow_torso.map(|[shoulders, _]| shoulders),
+                    11 | 12 => narrow_torso.map(|[_, hips]| hips),
+                    _ => None,
+                };
+                let on_figure = torso_joint
+                    .or_else(|| detected.and_then(|_| snap_to_figure(texture, position)));
+                if reliable.is_none() || on_figure.is_none() {
+                    uncertain_joints.push(name);
+                }
+                on_figure.unwrap_or_else(|| {
+                    let [x, y] = position;
+                    [x.clamp(0.0, width - 1.0), y.clamp(0.0, height - 1.0)]
+                })
+            });
             mesh.skin_humanoid(&joints);
             let bones = JOINTS
                 .into_iter()
@@ -145,7 +175,12 @@ impl Rig {
                     position,
                 })
                 .collect();
-            return Some(Self { kind, bones, mesh });
+            return Some(Self {
+                kind,
+                bones,
+                mesh,
+                uncertain_joints,
+            });
         }
 
         let bone = |name, parent, fraction| Bone {
@@ -167,9 +202,105 @@ impl Rig {
         Some(Self {
             kind,
             bones: Vec::from(bones),
+            uncertain_joints: Vec::new(),
             mesh,
         })
     }
+}
+
+fn fit_narrow_torso(
+    texture: &RgbaImage,
+    pose: &PoseDetection,
+    to_texture: impl Fn(&Keypoint) -> [f64; 2],
+) -> Option<[[f64; 2]; 2]> {
+    let midpoint = |left: Joint, right: Joint| {
+        let [left, right] = [left, right].map(|joint| &pose.keypoints[joint as usize]);
+        if !left.is_confident() || !right.is_confident() {
+            return None;
+        }
+        let [lx, ly] = to_texture(left);
+        let [rx, ry] = to_texture(right);
+        Some([(lx + rx) / 2.0, (ly + ry) / 2.0])
+    };
+    let [shoulder_x, shoulder_y] = midpoint(LeftShoulder, RightShoulder)?;
+    let [hip_x, hip_y] = midpoint(LeftHip, RightHip)?;
+    let torso_height = hip_y - shoulder_y;
+    let height = f64::from(texture.height());
+    if shoulder_y < 0.0 || hip_y > height - 1.0 || torso_height < height * 0.15 {
+        return None;
+    }
+
+    let run_at = |row: u32| {
+        let fraction = (f64::from(row) - shoulder_y) / torso_height;
+        let x = shoulder_x + fraction * (hip_x - shoulder_x);
+        let search = (height * 0.05).ceil();
+        let start = (x - search).ceil().max(0.0) as u32;
+        let end = (x + search).floor().min(f64::from(texture.width() - 1)) as u32;
+        let ink = |column| texture.get_pixel(column, row)[3] != 0;
+        let column = (start..=end)
+            .filter(|&column| ink(column))
+            .min_by(|&a, &b| {
+                (f64::from(a) - x)
+                    .abs()
+                    .total_cmp(&(f64::from(b) - x).abs())
+            })?;
+        let left = (0..column).rev().find(|&column| !ink(column))? + 1;
+        let right = (column + 1..texture.width()).find(|&column| !ink(column))? - 1;
+        Some((f64::from(left + right) / 2.0, right - left + 1))
+    };
+
+    let mut trunk_width = 0;
+    for fraction in [0.25, 0.5, 0.75] {
+        let row = (shoulder_y + fraction * torso_height).round() as u32;
+        let (_, width) = run_at(row)?;
+        if f64::from(width) > height * 0.04 {
+            return None;
+        }
+        trunk_width = trunk_width.max(width);
+    }
+
+    // Follow the narrow stroke toward each bend. A wider run can mark a limb junction.
+    let attachment = |anchor: f64, direction: i32| {
+        let start = anchor.round() as i32;
+        let search = (height * 0.1).ceil() as i32;
+        let mut nearest = None;
+        for offset in 0..=search {
+            let row = start + direction * offset;
+            if !(0..texture.height() as i32).contains(&row) {
+                break;
+            }
+            if let Some((x, width)) = run_at(row as u32) {
+                let position = [x, f64::from(row)];
+                nearest.get_or_insert(position);
+                if width * 2 > trunk_width * 3 && f64::from(width) <= height * 0.08 {
+                    return Some(position);
+                }
+            }
+        }
+        nearest
+    };
+    Some([attachment(shoulder_y, -1)?, attachment(hip_y, 1)?])
+}
+
+fn snap_to_figure(texture: &RgbaImage, [x, y]: [f64; 2]) -> Option<[f64; 2]> {
+    let radius = (f64::from(texture.height()) * 0.1).max(3.0);
+    let bounds = |coordinate: f64, size: u32| {
+        let start = (coordinate - radius).ceil().max(0.0) as u32;
+        let end = (coordinate + radius).floor().min(f64::from(size - 1)) as u32;
+        start..=end
+    };
+    let mut nearest = None;
+    let mut limit = radius.powi(2);
+    for row in bounds(y, texture.height()) {
+        for column in bounds(x, texture.width()) {
+            let distance = (f64::from(column) - x).powi(2) + (f64::from(row) - y).powi(2);
+            if distance <= limit && texture.get_pixel(column, row)[3] != 0 {
+                nearest = Some([f64::from(column), f64::from(row)]);
+                limit = distance;
+            }
+        }
+    }
+    nearest
 }
 
 // List the depth layers from back to front.
