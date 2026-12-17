@@ -97,6 +97,8 @@ pub(super) async fn reprocess(
     if options.rotation_steps > 3
         || !(-30..=30).contains(&options.threshold_offset)
         || options.nudged_joints.len() > 17
+        || (options.update_character == Some(true)
+            && options.rig_type.is_some_and(RigKind::is_animal))
     {
         return Err((StatusCode::BAD_REQUEST, "Check the preview settings."));
     }
@@ -201,9 +203,10 @@ pub(super) async fn commit(
             fs::File::open(revision.join("revision.json")).map_err(preview_io_error)?,
         )
         .map_err(internal_error)?;
-        if metadata
-            .update_character
-            .is_some_and(|update| update != commit.target.is_some())
+        if (commit.target.is_some() && metadata.rig_type.is_animal())
+            || metadata
+                .update_character
+                .is_some_and(|update| update != commit.target.is_some())
         {
             return Err((
                 StatusCode::BAD_REQUEST,

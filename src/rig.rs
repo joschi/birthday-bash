@@ -1,3 +1,5 @@
+mod animal;
+
 use std::collections::HashMap;
 
 use image::RgbaImage;
@@ -22,13 +24,19 @@ pub(super) struct Rig {
 pub(super) enum RigKind {
     Humanoid,
     Wobble,
+    FourLeg,
 }
 
 impl RigKind {
+    pub(super) fn is_animal(self) -> bool {
+        matches!(self, Self::FourLeg)
+    }
+
     pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Humanoid => "humanoid",
             Self::Wobble => "wobble",
+            Self::FourLeg => "four_leg",
         }
     }
 }
@@ -134,6 +142,24 @@ impl Rig {
         } else {
             RigKind::Wobble
         });
+        if kind == RigKind::FourLeg {
+            let animal::AnimalFit {
+                mut bones,
+                mut uncertain_joints,
+                layers,
+            } = animal::fit_four_leg(texture)?;
+            uncertain_joints.retain(|name| !nudged_joints.contains_key(*name));
+            for bone in &mut bones {
+                bone.position = nudge(bone.name, bone.position);
+            }
+            mesh.skin_animal(&bones, &layers);
+            return Some(Self {
+                kind,
+                bones,
+                mesh,
+                uncertain_joints,
+            });
+        }
         if kind == RigKind::Humanoid {
             let mut uncertain_joints = Vec::new();
             let narrow_torso = detected
@@ -417,25 +443,72 @@ impl Mesh {
     }
 
     fn skin_humanoid(&mut self, joints: &[[f64; 2]; 17]) {
+        self.skin_layers(
+            |center| nearest_segment(center, joints, None).0.layer,
+            |vertex, layer| {
+                let (segment, fraction) = nearest_segment(vertex, joints, Some(layer));
+                VertexSkin {
+                    joints: segment.skin,
+                    weights: [1.0 - fraction, fraction],
+                }
+            },
+            |layer| layer as u8,
+        );
+    }
+
+    fn skin_animal(&mut self, bones: &[Bone], layers: &[Vec<usize>]) {
+        let nearest = |point, layer: &[usize]| {
+            layer
+                .windows(2)
+                .map(|indices| {
+                    let [a, b] = [indices[0], indices[1]];
+                    let (distance, fraction) = project(point, bones[a].position, bones[b].position);
+                    (
+                        distance,
+                        VertexSkin {
+                            joints: [a, b],
+                            weights: [1.0 - fraction, fraction],
+                        },
+                    )
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .expect("Animal Rig layer has a segment")
+        };
+        self.skin_layers(
+            |center| {
+                layers
+                    .iter()
+                    .enumerate()
+                    .map(|(index, layer)| (nearest(center, layer).0, index as u8))
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
+                    .expect("Animal Rig has layers")
+                    .1
+            },
+            |vertex, layer| nearest(vertex, &layers[layer as usize]).1,
+            |layer| layer,
+        );
+    }
+
+    fn skin_layers<L: Copy + Eq + std::hash::Hash>(
+        &mut self,
+        layer_at: impl Fn([f64; 2]) -> L,
+        skin_at: impl Fn([f64; 2], L) -> VertexSkin,
+        layer_index: impl Fn(L) -> u8,
+    ) {
         let vertices = std::mem::take(&mut self.vertices);
         let mut layered_indices = HashMap::new();
         for triangle in &mut self.triangles {
             let [a, b, c] = triangle.map(|index| vertices[index]);
             let center = [(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0];
-            let layer = nearest_segment(center, joints, None).0.layer;
-            self.layers.push(layer as u8);
-
-            // Give each layer its own vertices. A limb cannot pull on a face in another layer.
+            let layer = layer_at(center);
+            self.layers.push(layer_index(layer));
+            // Give each layer its own vertices.
             for index in triangle {
                 *index = *layered_indices.entry((*index, layer)).or_insert_with(|| {
                     let vertex = vertices[*index];
-                    let (segment, fraction) = nearest_segment(vertex, joints, Some(layer));
                     let index = self.vertices.len();
                     self.vertices.push(vertex);
-                    self.skin.push(VertexSkin {
-                        joints: segment.skin,
-                        weights: [1.0 - fraction, fraction],
-                    });
+                    self.skin.push(skin_at(vertex, layer));
                     index
                 });
             }

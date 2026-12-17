@@ -81,6 +81,17 @@ export async function loadStageCharacter(
         retargetPose(rig.bones, turns, pose);
         mesh.position.y = beatBounce + pop * pop * 0.7;
         mesh.scale.y = 1 + pop * 0.15;
+      } else if (character.rig_type === 'four_leg') {
+        turns.fill(undefined);
+        const stride = phase / 2;
+        for (let leg = 0; leg < 4; leg++) {
+          const cycle = stride + ([0, 3].includes(leg) ? 0 : Math.PI);
+          const upper = 0.27 * Math.sin(cycle);
+          turns[3 + leg * 3] = upper;
+          turns[4 + leg * 3] = upper - 0.4 * Math.max(0, Math.cos(cycle));
+        }
+        retargetPose(rig.bones, turns, pose);
+        mesh.position.y = pop * pop * 0.7;
       } else {
         const stretch = Math.sin(phase) * 0.065;
         const sway = Math.sin(phase * 0.7) * 0.08 * height;

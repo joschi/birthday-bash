@@ -1535,3 +1535,177 @@ async fn check_ten_previews(
     server.abort();
     Ok(())
 }
+
+#[tokio::test]
+async fn four_leg_preview_fits_clear_drawings_and_marks_a_missing_leg() {
+    let dir = TempDir::new().unwrap();
+    let app = build_test_app(dir.path(), "http://127.0.0.1:8080/join", None).await;
+    for (drawing, feet, foot_y, hidden) in [
+        (
+            include_bytes!("fixtures/animal-rig/dog.png").as_slice(),
+            [62, 114, 153, 202],
+            196,
+            false,
+        ),
+        (
+            include_bytes!("fixtures/animal-rig/giraffe.png").as_slice(),
+            [65, 115, 145, 197],
+            225,
+            false,
+        ),
+        (
+            include_bytes!("fixtures/animal-rig/dog-mirrored.png").as_slice(),
+            [53, 102, 141, 193],
+            196,
+            false,
+        ),
+        (
+            include_bytes!("fixtures/animal-rig/dog-hidden.png").as_slice(),
+            [62, 114, 153, 202],
+            196,
+            true,
+        ),
+    ] {
+        let draft = upload_drawing_to(app.clone(), "/api/previews", drawing).await;
+        assert_eq!(draft.status(), StatusCode::CREATED);
+        let draft = json_body(draft).await;
+        let path = format!("/api/previews/{}", draft["id"].as_str().unwrap());
+        let request = serde_json::json!({"rig_type": "four_leg", "update_character": false});
+        let response = post_json(app.clone(), &path, request).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let preview = json_body(response).await;
+        assert_eq!(preview["rig_type"], "four_leg");
+        assert_eq!(
+            preview["uncertain_joints"],
+            if hidden {
+                serde_json::json!(["leg_2_root", "leg_2_knee", "leg_2_foot"])
+            } else {
+                serde_json::json!([])
+            }
+        );
+        let origin = &preview["origin"];
+        for (index, foot_x) in feet.into_iter().enumerate() {
+            if hidden && index == 1 {
+                continue;
+            }
+            let name = format!("leg_{}_foot", index + 1);
+            let foot = preview["bones"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|bone| bone["name"] == name)
+                .unwrap();
+            let x = foot["position"][0].as_f64().unwrap() + origin[0].as_f64().unwrap();
+            let y = foot["position"][1].as_f64().unwrap() + origin[1].as_f64().unwrap();
+            assert!(
+                (x - f64::from(foot_x)).hypot(y - f64::from(foot_y)) <= 14.0,
+                "{name}: {x}, {y}"
+            );
+        }
+        let response = post_json(
+            app.clone(),
+            &path,
+            serde_json::json!({"rig_type": "four_leg", "update_character": true}),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+}
+
+#[tokio::test]
+async fn touching_four_leg_layers_use_their_own_joint_chains() {
+    let dir = TempDir::new().unwrap();
+    let app = build_test_app(dir.path(), "http://127.0.0.1:8080/join", None).await;
+    let mut drawing = image::load_from_memory(include_bytes!("fixtures/animal-rig/dog.png"))
+        .unwrap()
+        .into_rgba8();
+    for x in 114..=153 {
+        for y in 168..=172 {
+            drawing.put_pixel(x, y, image::Rgba([0, 0, 0, 255]));
+        }
+    }
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    drawing
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    let draft =
+        json_body(upload_drawing_to(app.clone(), "/api/previews", bytes.get_ref()).await).await;
+    let path = format!("/api/previews/{}", draft["id"].as_str().unwrap());
+    let response = post_json(
+        app.clone(),
+        &path,
+        serde_json::json!({"rig_type": "four_leg", "update_character": false}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let preview = json_body(response).await;
+    assert_eq!(
+        preview["uncertain_joints"],
+        serde_json::json!(["leg_2_knee", "leg_3_knee"])
+    );
+
+    let dragged = post_json(
+        app.clone(),
+        &path,
+        serde_json::json!({
+            "rig_type": "four_leg", "update_character": false,
+            "nudged_joints": {"leg_2_knee": [111.0, 157.0]}
+        }),
+    )
+    .await;
+    assert_eq!(dragged.status(), StatusCode::OK);
+    let dragged = json_body(dragged).await;
+    assert_eq!(
+        dragged["uncertain_joints"],
+        serde_json::json!(["leg_3_knee"])
+    );
+
+    let published = post_json(
+        app.clone(), &format!("{path}/commit"),
+        serde_json::json!({"revision": dragged["revision"], "name": "Dog", "submission": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}),
+    ).await;
+    assert_eq!(published.status(), StatusCode::CREATED);
+    let saved = json_body(published).await;
+    let rig: serde_json::Value =
+        serde_json::from_slice(&get(app.clone(), saved["rig_url"].as_str().unwrap()).await)
+            .unwrap();
+    let triangles = rig["mesh"]["triangles"].as_array().unwrap();
+    let layers = rig["mesh"]["layers"].as_array().unwrap();
+    let skin = rig["mesh"]["skin"].as_array().unwrap();
+    for (layer, joints) in [(0, 5..=7), (1, 11..=13), (4, 2..=4), (5, 8..=10)] {
+        let mut faces = 0;
+        for (face, _) in triangles
+            .iter()
+            .zip(layers)
+            .filter(|(_, depth)| **depth == layer)
+        {
+            faces += 1;
+            for index in face.as_array().unwrap() {
+                let weight = &skin[index.as_u64().unwrap() as usize];
+                assert!(
+                    weight["joints"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|joint| joints.contains(&joint.as_u64().unwrap()))
+                );
+            }
+        }
+        assert!(faces > 0);
+    }
+    let wobble = post_json(
+        app.clone(),
+        &path,
+        serde_json::json!({"rig_type": "wobble", "update_character": false}),
+    )
+    .await;
+    assert_eq!(wobble.status(), StatusCode::OK);
+    let wobble = json_body(wobble).await;
+    assert_eq!(wobble["uncertain_joints"], serde_json::json!([]));
+    let published = post_json(
+        app, &format!("{path}/commit"),
+        serde_json::json!({"revision": wobble["revision"], "name": "Wobble Dog", "submission": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}),
+    ).await;
+    assert_eq!(published.status(), StatusCode::CREATED);
+    assert_eq!(json_body(published).await["rig_type"], "wobble");
+}

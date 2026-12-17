@@ -186,6 +186,7 @@ export function mountJoin(root: HTMLElement): () => void {
             <select id="preview-rig" name="rig">
               <option value="humanoid">Humanoid Rig</option>
               <option value="wobble">Wobble Rig</option>
+              <option value="four_leg" data-create-only>Four legs</option>
             </select>
           </fieldset>
           <fieldset class="character-choice" hidden>
@@ -234,9 +235,12 @@ export function mountJoin(root: HTMLElement): () => void {
   let rotation = 0;
   let rigType: RigType | undefined;
   let renderedRotation = 0;
+  const createOnlyRigs =
+    rig.querySelectorAll<HTMLOptionElement>('[data-create-only]');
   const nudges: Record<RigType, Record<string, Point>> = {
     humanoid: {},
     wobble: {},
+    four_leg: {},
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   let busy = false;
@@ -254,6 +258,10 @@ export function mountJoin(root: HTMLElement): () => void {
   );
 
   function refreshControls() {
+    for (const option of createOnlyRigs) {
+      option.hidden = update.checked;
+      option.disabled = update.checked;
+    }
     controls.disabled = busy;
     choice.disabled = busy;
     uploadButton.disabled = busy || timer !== undefined;
@@ -344,8 +352,9 @@ export function mountJoin(root: HTMLElement): () => void {
         sensitivity.value = '0';
         rigType = undefined;
         rig.value = preview.rig_type;
-        nudges.humanoid = {};
-        nudges.wobble = {};
+        for (const kind of Object.keys(nudges) as RigType[]) {
+          nudges[kind] = {};
+        }
         dirty = false;
         name.value = publisher.current?.name ?? '';
         choice.hidden = publisher.current === undefined;
@@ -399,7 +408,19 @@ export function mountJoin(root: HTMLElement): () => void {
     { signal },
   );
 
-  choice.addEventListener('change', () => void bake(), { signal });
+  choice.addEventListener(
+    'change',
+    () => {
+      if (
+        update.checked &&
+        [...createOnlyRigs].some(({ value }) => value === rigType)
+      ) {
+        rigType = undefined;
+      }
+      void bake();
+    },
+    { signal },
+  );
   retryPreview.addEventListener('click', () => void bake(), { signal });
 
   form.addEventListener(
