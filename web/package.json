@@ -20,13 +20,13 @@
     "test:e2e:webkit": "playwright test --project=webkit --no-deps"
   },
   "dependencies": {
-    "three": "^0.174.0"
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
     "@playwright/test": "^1.51.0",
-    "@types/three": "^0.174.0",
+    "@types/three": "^0.187.0",
     "typescript": "^5.8.0",
-    "vite": "^6.2.0"
+    "vite": "^8.0.0"
   }
 }

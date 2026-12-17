@@ -15,7 +15,7 @@ local-ip-address = "0.6"
 mime_guess = "2.0"
 ort = { version = "=2.0.0-rc.12", features = ["coreml"] }
 qrcode = "0.15"
-rand = "0.9"
+rand = "0.10"
 rusqlite = { version = "0.44", features = ["bundled"] }
 rust-embed = { version = "8.5", features = ["deterministic-timestamps"] }
 serde = { version = "1.0", features = ["derive"] }
