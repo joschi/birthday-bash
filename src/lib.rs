@@ -16,7 +16,6 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use qrcode::QrCode;
 use qrcode::render::svg;
-use rand::Rng;
 use rusqlite::Connection;
 use rust_embed::Embed;
 use serde::{Deserialize, Serialize};
@@ -262,7 +261,7 @@ pub fn resolve_startup_pin(no_pin: bool) -> Option<String> {
     if no_pin {
         return None;
     }
-    let code: u16 = rand::rng().random_range(0..10_000);
+    let code: u16 = rand::random_range(0..10_000);
     Some(format!("{code:04}"))
 }
 
