@@ -1,8 +1,9 @@
-import { devices, expect, test } from '@playwright/test';
+import { devices } from '@playwright/test';
 import type { Rig } from '../src/characterDeformer';
 import type { DrawingPreview } from '../src/drawingPreview';
 import type { Character, RoomState, ServerEvent } from '../src/types';
 import { humanoidRig } from './fixtures/humanoid-rig';
+import { expect, test } from './fixtures/stage.mjs';
 
 test('stage renders WebGL2 canvas, QR code, audio unlock, and live WebSocket state', async ({
   page,

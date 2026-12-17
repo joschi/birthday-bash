@@ -1,7 +1,7 @@
-import { expect, test } from '@playwright/test';
 import { DataTexture, Group, Vector3 } from 'three';
 import { parseBvhMotion, retargetPose } from '../src/bvhMotion';
 import { GpuLbsDeformer, type JointPose } from '../src/characterDeformer';
+import { expect, test } from './fixtures/stage.mjs';
 
 const arm = [
   { name: 'left_wrist', parent: 2, position: [8, 0] },

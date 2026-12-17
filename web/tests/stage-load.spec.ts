@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures/stage.mjs';
 
 const env = (
   globalThis as typeof globalThis & {
@@ -17,10 +17,9 @@ test('ten Characters animate across every active Show Mode', async ({
   page: stage,
   context,
   request,
+  stage: { url: server },
 }) => {
   test.setTimeout(90_000);
-  const server = env.BIRTHDAY_BASH_LOAD_URL;
-  if (!server) throw new Error('Stage load test server did not start');
   const errors: string[] = [];
   stage.on('pageerror', (error) => errors.push(error.message));
   stage.on('console', (message) => {

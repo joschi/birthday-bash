@@ -1,15 +1,11 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures/stage.mjs';
 
 test('the Host directs three Show Modes on a live Stage', async ({
   page: host,
   context,
+  stage: { url: server },
 }) => {
   test.setTimeout(60_000);
-  const { process } = globalThis as typeof globalThis & {
-    process: { env: Record<string, string | undefined> };
-  };
-  const server = process.env.BIRTHDAY_BASH_SHOW_URL;
-  if (!server) throw new Error('Show test server did not start');
 
   const stage = await context.newPage();
   const player = await context.newPage();

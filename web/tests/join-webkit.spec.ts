@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
 import type { RoomState } from '../src/types';
+import { expect, test } from './fixtures/stage.mjs';
 
 test('a Player can preview and send a Character in mobile WebKit', async ({
   page,

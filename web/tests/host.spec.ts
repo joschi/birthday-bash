@@ -1,15 +1,14 @@
-import { expect, test } from '@playwright/test';
+import { expect, test as unpinnedTest } from './fixtures/stage.mjs';
+
+const test = unpinnedTest.extend({ stagePin: true });
 
 test('a PIN unlocks the Host Console and Stage controls update a separate tab', async ({
   page,
   context,
+  stage: pinnedStage,
 }) => {
-  const { process } = globalThis as typeof globalThis & {
-    process: { env: Record<string, string | undefined> };
-  };
-  const server = process.env.BIRTHDAY_BASH_PIN_URL;
-  const pin = process.env.BIRTHDAY_BASH_TEST_PIN;
-  if (!server || !pin) throw new Error('PIN test server did not start');
+  const { url: server, pin } = pinnedStage;
+  if (!pin) throw new Error('The Stage server did not report a PIN');
 
   await page.goto(`${server}/host`);
   const pinField = page.getByLabel('Host PIN');
@@ -113,10 +112,11 @@ test('a PIN unlocks the Host Console and Stage controls update a separate tab', 
   expect(errors).toEqual([]);
 });
 
-test('the Host Console opens without a PIN when the PIN gate is disabled', async ({
-  page,
-}) => {
-  await page.goto('/host');
-  await expect(page.getByRole('region', { name: 'Backstage' })).toBeVisible();
-  await expect(page.getByLabel('Host PIN')).toBeHidden();
-});
+unpinnedTest(
+  'the Host Console opens without a PIN when the PIN gate is disabled',
+  async ({ page }) => {
+    await page.goto('/host');
+    await expect(page.getByRole('region', { name: 'Backstage' })).toBeVisible();
+    await expect(page.getByLabel('Host PIN')).toBeHidden();
+  },
+);

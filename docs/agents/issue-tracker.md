@@ -33,7 +33,18 @@ Run each new test by file before implementing its behavior. Confirm that the ser
 
 For Stage motion, use the [Show Modes test](../../web/tests/show-modes.spec.ts) as the example. Reuse a Drawing that the test server accepts, check the upload result, and measure the rendered motion. For a pose change, compare the rendered shape independently of vertical bounce.
 
+For tests that change the Stage roster or playback, import the [Stage fixture](../../web/tests/fixtures/stage.mjs) to start each test with an empty roster and default playback. After the first such test passes on the integration branch, run the full Chromium suite.
+
 After an edit that refreshes a preview, wait for the preview update to succeed. Check that the form is ready before you submit it. See the [joint update test](../../web/tests/stage-smoke.spec.ts).
+
+## Preview compatibility
+
+When a ticket changes a preview request field or the default action, test both cases:
+
+- Send the request an older page would send. Omit the new field and check that a replacement Drawing still uses the previous fitting behavior. See the [preview API tests](../../tests/server_skeleton.rs).
+- After creating a new Character, wait for the form to be ready and send it again. Check that **Update My Character** is selected and that the Character ID and Stage slot stay the same. See the [joint update test](../../web/tests/stage-smoke.spec.ts).
+
+## Browser failures
 
 For a failure on the Ubuntu runner, open **Actions → CI** on GitHub. Select **Run workflow**, choose the branch, and enter a filename such as `stage-smoke.spec.ts`. If a test fails, download `playwright-failures` from the run. Open its `trace.zip` with `playwright show-trace` and read the matching `error-context.md`.
 

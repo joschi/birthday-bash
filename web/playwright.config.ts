@@ -5,21 +5,6 @@ const chromium = measureFrameRate
   ? { channel: 'chrome', headless: false }
   : { launchOptions: { args: ['--use-gl=angle', '--use-angle=swiftshader'] } };
 
-function stageReady(urlVariable: string): RegExp {
-  return new RegExp(
-    String.raw`Stage +\(/stage\): (?<${urlVariable}>http://127\.0\.0\.1:\d+)/stage`,
-  );
-}
-
-function stageServer(urlVariable: string) {
-  return {
-    command: 'node tests/serve-e2e.mjs',
-    wait: { stdout: stageReady(urlVariable) },
-    gracefulShutdown: { signal: 'SIGTERM' as const, timeout: 2000 },
-    timeout: 30_000,
-  };
-}
-
 export default defineConfig({
   testDir: './tests',
   outputDir: `test-results/${process.pid}`,
@@ -40,24 +25,7 @@ export default defineConfig({
     {
       name: 'webkit',
       testMatch: '**/join-webkit.spec.ts',
-      // When both projects run together, they share one Stage.
-      dependencies: ['chromium'],
       use: { ...devices['iPhone 13'] },
     },
-  ],
-  webServer: [
-    stageServer('playwright_test_base_url'),
-    {
-      command: 'node tests/serve-e2e.mjs --pin',
-      wait: {
-        stdout: /Host +\(\/host\): (?<birthday_bash_pin_url>http:\/\/127\.0\.0\.1:\d+)\/host \(PIN: (?<birthday_bash_test_pin>\d{4})\)/,
-      },
-      gracefulShutdown: { signal: 'SIGTERM', timeout: 2000 },
-      timeout: 30_000,
-    },
-    stageServer('birthday_bash_show_url'),
-    stageServer('birthday_bash_four_leg_url'),
-    stageServer('birthday_bash_winged_url'),
-    stageServer('birthday_bash_load_url'),
   ],
 });

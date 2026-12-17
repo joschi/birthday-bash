@@ -1,15 +1,11 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures/stage.mjs';
 
 test('Winged Rigs move wings and flippers on the ground in each Show Mode', async ({
   page: host,
   context,
+  stage: { url: server },
 }) => {
   test.setTimeout(60_000);
-  const { process } = globalThis as typeof globalThis & {
-    process: { env: Record<string, string | undefined> };
-  };
-  const server = process.env.BIRTHDAY_BASH_WINGED_URL;
-  if (!server) throw new Error('Show test server did not start');
   const player = await context.newPage();
   const stage = await context.newPage();
 
