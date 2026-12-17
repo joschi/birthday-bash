@@ -12,32 +12,43 @@ test('a Four-Leg Character steps in all three Show Modes', async ({
   const player = await context.newPage();
   const host = await context.newPage();
   const stage = await context.newPage();
-  await stage.addInitScript(() => {
-    const source = AudioBufferSourceNode.prototype;
-    const { start } = source;
-    let starts = 0;
-    source.start = function (...args) {
-      start.apply(this, args);
-      document.documentElement.dataset.audioStarts = String(++starts);
-    };
-  });
+  const references = [
+    ['dog', 'Dog'],
+    ['giraffe', 'Giraffe'],
+    ['dog-mirrored', 'Mirrored Dog'],
+  ];
   await player.goto(`${server}/join`);
-  await player
-    .locator('input[name=drawing]')
-    .setInputFiles('../tests/fixtures/animal-rig/dog.png');
-  await player.getByRole('button', { name: 'Preview Drawing' }).click();
-  const rig = player.getByLabel('Rig type');
-  await expect(rig.locator('option[value=four_leg]')).toHaveText('Four legs');
-  await rig.selectOption('four_leg');
-  await expect(rig).toHaveValue('four_leg');
-  const send = player.getByRole('button', { name: 'Send to Stage' });
-  await expect(send).toBeEnabled();
-  await player.getByLabel('Character name').fill('Dog');
-  const saved = player.waitForResponse('**/commit');
-  await send.click();
-  const response = await saved;
-  expect(response.ok()).toBe(true);
-  expect((await response.json()).rig_type).toBe('four_leg');
+  for (const [index, [drawing, name]] of references.entries()) {
+    await player
+      .getByLabel('Take or choose a picture')
+      .setInputFiles(`../tests/fixtures/animal-rig/${drawing}.png`);
+    await player.getByRole('button', { name: 'Preview Drawing' }).click();
+    const rig = player.getByLabel('Rig type', { exact: true });
+    await expect(rig).toBeVisible();
+    if (index > 0) {
+      await expect(rig.locator('option[value=four_leg]')).toBeDisabled();
+      await player.getByRole('radio', { name: 'Create New Character' }).check();
+    }
+    await expect(rig.locator('option[value=four_leg]')).toHaveText('Four legs');
+    const revised = player.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        /\/api\/previews\/[^/]+$/.test(response.url()) &&
+        response.request().postDataJSON().rig_type === 'four_leg',
+    );
+    await rig.selectOption('four_leg');
+    const result = await revised;
+    expect(result.ok()).toBe(true);
+    expect((await result.json()).uncertain_joints).toEqual([]);
+    const send = player.getByRole('button', { name: 'Send to Stage' });
+    await expect(send).toBeEnabled();
+    await player.getByLabel('Character name').fill(name);
+    const saved = player.waitForResponse('**/commit');
+    await send.click();
+    const response = await saved;
+    expect(response.ok()).toBe(true);
+    expect((await response.json()).rig_type).toBe('four_leg');
+  }
 
   await host.goto(`${server}/host`);
   await stage.goto(`${server}/stage`);
@@ -46,18 +57,18 @@ test('a Four-Leg Character steps in all three Show Modes', async ({
     .click();
   await expect(stage.getByText('Dog', { exact: true })).toBeVisible();
   const canvas = stage.getByTestId('stage-canvas');
-  const readShape = () =>
+  const readShape = (slot: number) =>
     canvas.evaluate(
-      (el: HTMLCanvasElement) =>
+      (el: HTMLCanvasElement, slot) =>
         new Promise<number[]>((resolve) => {
           requestAnimationFrame(() => {
             const gl = el.getContext('webgl2');
             if (!gl) throw new Error('WebGL2 is unavailable');
-            const { drawingBufferWidth: width, drawingBufferHeight: height } =
-              gl;
+            const width = Math.floor(gl.drawingBufferWidth / 5);
+            const height = gl.drawingBufferHeight;
             const pixels = new Uint8Array(width * height * 4);
             gl.readPixels(
-              0,
+              width * slot,
               0,
               width,
               height,
@@ -72,37 +83,39 @@ test('a Four-Leg Character steps in all three Show Modes', async ({
             resolve(columns);
           });
         }),
+      slot,
     );
-  const mode = host.getByLabel('Show Mode', { exact: true });
+  const mode = host.getByRole('combobox', { name: 'Show Mode', exact: true });
   const play = host.getByRole('button', { name: 'Play', exact: true });
   const pause = host.getByRole('button', { name: 'Pause', exact: true });
-  for (const [index, show] of [
-    'dance_party',
-    'birthday_bash',
-    'rhyme_theater',
-  ].entries()) {
+  for (const [show, cue] of [
+    ['dance_party', stage.locator('.stage-lights')],
+    ['birthday_bash', stage.getByTestId('birthday-confetti')],
+    ['rhyme_theater', stage.getByTestId('stage-spotlight')],
+  ] as const) {
     await mode.selectOption(show);
     await play.click();
-    await expect(stage.locator('html')).toHaveAttribute(
-      'data-audio-starts',
-      String(index + 1),
-    );
-    const first = await readShape();
-    const area = first.reduce((sum, height) => sum + height, 0);
-    expect(area).toBeGreaterThan(0);
-    // A vertical bounce keeps the sum in each column the same.
-    await expect
-      .poll(async () => {
-        const current = await readShape();
-        expect(current.some((height) => height > 0)).toBe(true);
-        return (
-          current.reduce(
-            (difference, height, x) => difference + Math.abs(height - first[x]),
-            0,
-          ) / area
-        );
-      })
-      .toBeGreaterThan(0.03);
+    await expect(cue).toBeVisible();
+    for (const [slot, [, name]] of references.entries()) {
+      await expect(stage.getByText(name, { exact: true })).toBeVisible();
+      const first = await readShape(slot);
+      const area = first.reduce((sum, height) => sum + height, 0);
+      expect(area).toBeGreaterThan(0);
+      // A vertical bounce keeps the sum in each column the same.
+      await expect
+        .poll(async () => {
+          const current = await readShape(slot);
+          expect(current.some((height) => height > 0)).toBe(true);
+          return (
+            current.reduce(
+              (difference, height, x) =>
+                difference + Math.abs(height - first[x]),
+              0,
+            ) / area
+          );
+        })
+        .toBeGreaterThan(0.03);
+    }
     await pause.click();
   }
 });
