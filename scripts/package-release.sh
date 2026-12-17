@@ -9,13 +9,13 @@ if [[ ! -s "$model" ]]; then
     exit 1
 fi
 
-version=1.24.2
+version=1.31.0
 case "$(uname -s):$(uname -m)" in
     Darwin:arm64)
         platform=macos-arm64
         target=aarch64-apple-darwin
         runtime=onnxruntime-osx-arm64-$version
-        digest=0af4fa503e8ea285245b47ee42d0a7461b8156a81270857da0c1d4ecf858abde
+        digest=1031b36dd3bdaa8d976a6130d9cf2a05e9be320b93ae804f8427b91dc3432afc
         rpath='@loader_path'
         tar_owner=(--uid 0 --gid 0 --uname root --gname root)
         ;;
@@ -23,7 +23,7 @@ case "$(uname -s):$(uname -m)" in
         platform=linux-x86_64
         target=x86_64-unknown-linux-gnu
         runtime=onnxruntime-linux-x64-$version
-        digest=43725474ba5663642e17684717946693850e2005efbd724ac72da278fead25e6
+        digest=cc5c72baf5ae5c8238a6841f0897227be2d02826b9cf98eaf02fdefaeeb03a57
         rpath=\$ORIGIN
         tar_owner=(--owner=root:0 --group=root:0)
         ;;
@@ -69,6 +69,7 @@ if [[ $platform == macos-arm64 ]]; then
     versioned_library=libonnxruntime.$version.dylib
     cp "$work/$runtime/lib/$versioned_library" "$bundle/"
     ln -s "$versioned_library" "$bundle/libonnxruntime.dylib"
+    cp -P "$work/$runtime/lib/libonnxruntime.1.dylib" "$bundle/"
 else
     cp -P "$work/$runtime/lib/"libonnxruntime*.so* "$bundle/"
 fi

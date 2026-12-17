@@ -132,7 +132,8 @@ impl OrtPoseDetector {
 }
 
 fn load_session(path: &Path) -> ort::Result<Session> {
-    let mut builder = Session::builder()?
+    let environment = ort::init().build()?;
+    let mut builder = Session::builder(&environment)?
         .with_intra_threads(4)
         .map_err(ort::Error::<()>::from)?;
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
