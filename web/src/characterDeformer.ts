@@ -45,7 +45,7 @@ export class GpuLbsDeformer implements CharacterDeformer {
   init(rig: Rig, texture: THREE.Texture) {
     if (this.mesh)
       throw new Error('Dispose the current Rig before initialization');
-    const { width, height } = texture.image;
+    const { width, height } = texture;
     this.height = height - 2;
     this.center = width / 2;
     this.textureBottom = height - 1;
