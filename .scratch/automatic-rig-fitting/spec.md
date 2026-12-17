@@ -1,6 +1,6 @@
 # Improve automatic Rig fitting and add animal presets
 
-Status: ready-for-agent
+Status: resolved
 
 ## Problem Statement
 
@@ -41,10 +41,10 @@ Use the upload preview and Stage as the main checks. Follow the existing joint-e
 | Front-view bird or bat with spread wings | The Winged Rig fits both legs and both wings. The wings move while the Character stays on the ground. |
 | Front-view penguin with flippers down | The Winged Rig fits both legs and both flippers. The flippers move while the Character stays on the ground. |
 
-- [ ] Create each reference Character with zero joint drags. Check its fit in the preview and its motion on the Stage.
-- [ ] Compare candidate methods on a Drawing with a hidden limb and on a Drawing with touching limbs. Include a human-shaped Drawing with confident face and torso keypoints and low confidence in its limbs. Check that the preview flags uncertain joints for the selected preset. Check that the Player can drag a joint or choose the Wobble Rig and publish the result.
-- [ ] Verify both animal Rigs in Dance Party, Birthday Bash, and Rhyme Theater. Check that the Characters stay visible and move their intended limbs.
-- [ ] Load a Character saved before the change. Verify that it uses its saved Rig. Submit a replacement Drawing with **Update My Character** and verify that the existing fitting behavior applies.
+- [x] Create each reference Character with zero joint drags. Check its fit in the preview and its motion on the Stage.
+- [x] Compare candidate methods on a Drawing with a hidden limb and on a Drawing with touching limbs. Include a human-shaped Drawing with confident face and torso keypoints and low confidence in its limbs. Check that the preview flags uncertain joints for the selected preset. Check that the Player can drag a joint or choose the Wobble Rig and publish the result.
+- [x] Verify both animal Rigs in Dance Party, Birthday Bash, and Rhyme Theater. Check that the Characters stay visible and move their intended limbs.
+- [x] Load a Character saved before the change. Verify that it uses its saved Rig. Submit a replacement Drawing with **Update My Character** and verify that the existing fitting behavior applies.
 
 ## Out of Scope
 
@@ -56,3 +56,9 @@ Use the upload preview and Stage as the main checks. Follow the existing joint-e
 ## Further Notes
 
 The [stick figure Drawing](../birthday-bash/evidence/stick-figure-dance/drawing.jpg) is also used in a separate issue about distortion during Dance Party. This spec checks joint placement during fitting. The other issue checks the rendered shape through playback. [Dance Party distortion issue](../birthday-bash/keep-stick-figures-intact-in-dance-party.md)
+
+## Comments
+
+- The [Humanoid Rig ticket](issues/01-improve-humanoid-rig-fit.md) records the real ONNX and browser checks, including saved Rigs and replacement Drawings.
+- The [animal fitting comparison](animal-fit-comparison.md) supports local silhouette fitting. The [Four-Leg Rig ticket](issues/03-add-four-leg-rig.md) and [Winged Rig ticket](issues/04-add-winged-rig.md) record joint placement and Stage motion on generated digital reference Drawings.
+- `make check-fast` and seven targeted Chromium cases passed at `6e942d2`.
