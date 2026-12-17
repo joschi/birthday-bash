@@ -7,7 +7,7 @@ test('a Four-Leg Character steps in all three Show Modes', async ({
   const { process } = globalThis as typeof globalThis & {
     process: { env: Record<string, string | undefined> };
   };
-  const server = process.env.BIRTHDAY_BASH_SHOW_URL;
+  const server = process.env.BIRTHDAY_BASH_FOUR_LEG_URL;
   if (!server) throw new Error('Test server is unavailable');
   const player = await context.newPage();
   const host = await context.newPage();

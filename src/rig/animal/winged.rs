@@ -85,12 +85,12 @@ pub(super) fn fit(texture: &RgbaImage) -> Option<AnimalFit> {
         let tip_x = edge - sign * (0.035 * width).round();
         let root_x = (body_x + sign * width * 0.12).round();
         let root_y = (top + height * 0.34).round();
-        let Some(wing) = fit_wing(texture, [root_x, root_y], tip_x) else {
+        let Some((wing, tip_is_uncertain)) = fit_wing(texture, [root_x, root_y], tip_x) else {
             continue;
         };
         let [_, [elbow_x, _], [_, tip_y]] = wing;
         positions[root..root + 3].copy_from_slice(&wing);
-        uncertain[root..root + 3].fill(false);
+        uncertain[root..root + 3].copy_from_slice(&[false, false, tip_is_uncertain]);
 
         let contact_y = (tip_y + 0.04 * height).round() as u32;
         let contact_x = ((tip_x + elbow_x) / 2.0).round() as u32;
@@ -133,9 +133,9 @@ fn fit_wing(
     texture: &RgbaImage,
     [root_x, root_guess]: [f64; 2],
     tip_x: f64,
-) -> Option<[[f64; 2]; 3]> {
-    let tip = column(texture, tip_x);
-    let tip_y = f64::from(tip.first()?.start + tip.last()?.end) / 2.0;
+) -> Option<([[f64; 2]; 3], bool)> {
+    let tip_runs = column(texture, tip_x);
+    let tip_y = tip_runs.iter().max_by_key(|run| run.width())?.center();
     let root_y = column(texture, root_x)
         .iter()
         .map(|run| root_guess.clamp(f64::from(run.start), f64::from(run.end)))
@@ -146,7 +146,10 @@ fn fit_wing(
         .iter()
         .map(|run| run.center())
         .min_by(|a, b| (a - elbow_guess).abs().total_cmp(&(b - elbow_guess).abs()))?;
-    Some([[root_x, root_y], [elbow_x, elbow_y], [tip_x, tip_y]])
+    Some((
+        [[root_x, root_y], [elbow_x, elbow_y], [tip_x, tip_y]],
+        tip_runs.len() > 1,
+    ))
 }
 
 fn fit_leg(

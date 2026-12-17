@@ -290,7 +290,7 @@ export function mountJoin(root: HTMLElement): () => void {
     }
   }
 
-  async function bake() {
+  async function bake(publication = '') {
     if (!preview || busy) return;
     clearTimeout(timer);
     timer = undefined;
@@ -299,6 +299,12 @@ export function mountJoin(root: HTMLElement): () => void {
     refreshControls();
     status.textContent = 'Updating the preview…';
     try {
+      if (
+        update.checked &&
+        [...createOnlyRigs].some(({ value }) => value === rigType)
+      ) {
+        rigType = undefined;
+      }
       const updated = await post<DrawingPreview>(
         `/api/previews/${preview.id}`,
         {
@@ -316,9 +322,12 @@ export function mountJoin(root: HTMLElement): () => void {
       rig.value = updated.rig_type;
       renderedRotation = rotation;
       dirty = false;
-      status.textContent = '';
+      status.textContent = publication;
     } catch (error) {
       showError(error);
+      if (publication && !signal.aborted) {
+        status.textContent = `${publication} ${status.textContent}`;
+      }
     } finally {
       busy = false;
       refreshControls();
@@ -341,9 +350,7 @@ export function mountJoin(root: HTMLElement): () => void {
       try {
         data.set('drawing', await normalizeDrawing(file), 'drawing.jpg');
         update.checked = publisher.current !== undefined;
-        const url = update.checked
-          ? '/api/previews?update_character=true'
-          : '/api/previews';
+        const url = `/api/previews?update_character=${update.checked}`;
         const draft = await post<DrawingPreview>(url, data, signal);
         await canvas.show(draft);
         showJointCheck(draft);
@@ -410,19 +417,7 @@ export function mountJoin(root: HTMLElement): () => void {
     { signal },
   );
 
-  choice.addEventListener(
-    'change',
-    () => {
-      if (
-        update.checked &&
-        [...createOnlyRigs].some(({ value }) => value === rigType)
-      ) {
-        rigType = undefined;
-      }
-      void bake();
-    },
-    { signal },
-  );
+  choice.addEventListener('change', () => void bake(), { signal });
   retryPreview.addEventListener('click', () => void bake(), { signal });
 
   form.addEventListener(
@@ -441,10 +436,17 @@ export function mountJoin(root: HTMLElement): () => void {
         );
         choice.hidden = publisher.current === undefined;
         name.value = character.name;
-        status.textContent =
+        const publication =
           character.slot === null
             ? `${character.name} is saved Backstage.`
             : `${character.name} is on Stage.`;
+        if (update.checked) {
+          status.textContent = publication;
+        } else {
+          update.checked = true;
+          busy = false;
+          await bake(publication);
+        }
       } catch (error) {
         showError(error);
       } finally {

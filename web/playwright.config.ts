@@ -56,6 +56,8 @@ export default defineConfig({
       timeout: 30_000,
     },
     stageServer('birthday_bash_show_url'),
+    stageServer('birthday_bash_four_leg_url'),
+    stageServer('birthday_bash_winged_url'),
     stageServer('birthday_bash_load_url'),
   ],
 });

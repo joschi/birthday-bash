@@ -39,6 +39,14 @@ export async function loadStageCharacter(
   const born = performance.now();
   const pose = createRestPose(rig.bones);
   const turns: (number | undefined)[] = new Array(rig.bones.length);
+  const steppingJoints =
+    character.rig_type === 'four_leg'
+      ? [1, 2, 3, 4].map((leg) => ({
+          knee: rig.bones.findIndex(({ name }) => name === `leg_${leg}_knee`),
+          foot: rig.bones.findIndex(({ name }) => name === `leg_${leg}_foot`),
+          offset: leg === 1 || leg === 4 ? 0 : Math.PI,
+        }))
+      : [];
 
   return {
     group,
@@ -84,12 +92,12 @@ export async function loadStageCharacter(
         mesh.scale.y = 1 + pop * 0.15;
       } else if (character.rig_type === 'four_leg') {
         turns.fill(undefined);
-        const stride = phase / 2;
-        for (let leg = 0; leg < 4; leg++) {
-          const cycle = stride + ([0, 3].includes(leg) ? 0 : Math.PI);
+        for (const { knee, foot, offset } of steppingJoints) {
+          const cycle = phase / 2 + offset;
           const upper = 0.27 * Math.sin(cycle);
-          turns[3 + leg * 3] = upper;
-          turns[4 + leg * 3] = upper - 0.4 * Math.max(0, Math.cos(cycle));
+          if (knee >= 0) turns[knee] = upper;
+          if (foot >= 0)
+            turns[foot] = upper - 0.4 * Math.max(0, Math.cos(cycle));
         }
         retargetPose(rig.bones, turns, pose);
         mesh.position.y = pop * pop * 0.7;

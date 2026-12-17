@@ -309,7 +309,12 @@ async fn winged_rig_marks_the_hidden_wing() {
     assert_eq!(response.status(), StatusCode::CREATED);
     let initial = json_body(response).await;
     let draft = format!("/api/previews/{}", initial["id"].as_str().unwrap());
-    let response = post_json(app, &draft, json!({"rig_type": "winged"})).await;
+    let response = post_json(
+        app,
+        &draft,
+        json!({"rig_type": "winged", "update_character": false}),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     let preview = json_body(response).await;
     assert_eq!(preview["rig_type"], "winged");
@@ -317,6 +322,50 @@ async fn winged_rig_marks_the_hidden_wing() {
         preview["uncertain_joints"],
         json!(["left_wing_root", "left_wing_elbow", "left_wing_tip"])
     );
+}
+
+#[tokio::test]
+async fn separated_ink_at_a_wing_tip_marks_the_joint_for_review() {
+    use serde_json::json;
+
+    let dir = TempDir::new().unwrap();
+    let app = build_test_app(dir.path(), "http://127.0.0.1:8080/join", None).await;
+    let mut drawing = image::load_from_memory(include_bytes!("fixtures/animal-rig/bird.png"))
+        .unwrap()
+        .to_luma8();
+    for (x, y, pixel) in drawing.enumerate_pixels_mut() {
+        if ((27..=60).contains(&x) && (148..=153).contains(&y))
+            || ((55..=60).contains(&x) && (100..=153).contains(&y))
+        {
+            *pixel = image::Luma([0]);
+        }
+    }
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    drawing
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    let initial =
+        json_body(upload_drawing_to(app.clone(), "/api/previews", bytes.get_ref()).await).await;
+    let draft = format!("/api/previews/{}", initial["id"].as_str().unwrap());
+    let response = post_json(
+        app.clone(),
+        &draft,
+        json!({"rig_type": "winged", "update_character": false}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let preview = json_body(response).await;
+    assert_eq!(preview["uncertain_joints"], json!(["left_wing_tip"]));
+    let tip = preview["bones"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|bone| bone["name"] == "left_wing_tip")
+        .unwrap();
+    let [x, y]: [f64; 2] = serde_json::from_value(tip["position"].clone()).unwrap();
+    let texture = get(app, preview["texture_url"].as_str().unwrap()).await;
+    let cutout = image::load_from_memory(&texture).unwrap().to_rgba8();
+    assert!(cutout.get_pixel(x.round() as u32, y.round() as u32)[3] > 0);
 }
 
 #[tokio::test]
@@ -335,7 +384,12 @@ async fn touching_flipper_marks_affected_joints_and_keeps_mesh_layers_separate()
     assert_eq!(response.status(), StatusCode::CREATED);
     let initial = json_body(response).await;
     let draft = format!("/api/previews/{}", initial["id"].as_str().unwrap());
-    let response = post_json(app.clone(), &draft, json!({"rig_type": "winged"})).await;
+    let response = post_json(
+        app.clone(),
+        &draft,
+        json!({"rig_type": "winged", "update_character": false}),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     let preview = json_body(response).await;
     assert_eq!(preview["rig_type"], "winged");
@@ -347,7 +401,7 @@ async fn touching_flipper_marks_affected_joints_and_keeps_mesh_layers_separate()
     let response = post_json(
         app.clone(),
         &draft,
-        json!({"rig_type": "winged", "nudged_joints": {"left_wing_tip": [60,166]}}),
+        json!({"rig_type": "winged", "update_character": false, "nudged_joints": {"left_wing_tip": [60,166]}}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -756,7 +810,8 @@ async fn real_model_fits_the_torso_and_limbs_in_new_previews() -> anyhow::Result
         ("upright", &include_bytes!("fixtures/pose/upright.jpg")[..]),
         ("stick figure", &stick[..]),
     ] {
-        let response = upload_drawing_to(app.clone(), "/api/previews", drawing).await;
+        let response =
+            upload_drawing_to(app.clone(), "/api/previews?update_character=false", drawing).await;
         assert_eq!(response.status(), StatusCode::CREATED, "{name}");
         let preview = json_body(response).await;
         assert_eq!(preview["rig_type"], "humanoid", "{name}");
@@ -1064,7 +1119,22 @@ async fn new_previews_mark_weak_limb_joints_and_replacements_keep_the_old_fit() 
     }
     let mut bytes = std::io::Cursor::new(Vec::new());
     figure.write_to(&mut bytes, image::ImageFormat::Png)?;
-    let response = upload_drawing_to(app.clone(), "/api/previews", bytes.get_ref()).await;
+    let older_page = upload_drawing_to(app.clone(), "/api/previews", bytes.get_ref()).await;
+    assert_eq!(older_page.status(), StatusCode::CREATED);
+    let older_page = json_body(older_page).await;
+    assert_eq!(older_page["rig_type"], "wobble");
+    let older_draft = format!("/api/previews/{}", older_page["id"].as_str().unwrap());
+    let older_revision = post_json(app.clone(), &older_draft, serde_json::json!({})).await;
+    assert_eq!(older_revision.status(), StatusCode::OK);
+    let older_revision = json_body(older_revision).await;
+    assert_eq!(older_revision["rig_type"], "wobble");
+
+    let response = upload_drawing_to(
+        app.clone(),
+        "/api/previews?update_character=false",
+        bytes.get_ref(),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let preview = json_body(response).await;
     assert_eq!(preview["rig_type"], "humanoid");
@@ -1110,6 +1180,20 @@ async fn new_previews_mark_weak_limb_joints_and_replacements_keep_the_old_fit() 
         rig["bones"][9]["position"],
         serde_json::json!([212.0 - origin[0], 114.0 - origin[1]])
     );
+
+    let saved = post_json(
+        app.clone(),
+        &format!("{older_draft}/commit"),
+        serde_json::json!({
+            "revision": older_revision["revision"],
+            "submission": "dddddddddddddddddddddddddddddddd",
+            "name": "Older Page",
+            "target": {"id": corrected["id"], "edit_key": corrected["edit_key"]},
+        }),
+    )
+    .await;
+    assert_eq!(saved.status(), StatusCode::CREATED);
+    assert_eq!(json_body(saved).await["id"], corrected["id"]);
 
     let legacy = post_json(
         app.clone(),
@@ -1760,29 +1844,38 @@ async fn check_ten_previews(
 async fn four_leg_preview_fits_clear_drawings_and_marks_a_missing_leg() {
     let dir = TempDir::new().unwrap();
     let app = build_test_app(dir.path(), "http://127.0.0.1:8080/join", None).await;
-    for (drawing, feet, foot_y, hidden) in [
+    let dog = [
+        [[75, 125], [68, 159], [62, 196]],
+        [[111, 125], [112, 159], [114, 196]],
+        [[155, 125], [154, 159], [153, 196]],
+        [[185, 125], [193, 159], [202, 196]],
+    ];
+    let giraffe = [
+        [[75, 138], [70, 181], [65, 225]],
+        [[111, 138], [113, 181], [115, 225]],
+        [[155, 138], [150, 181], [145, 225]],
+        [[185, 138], [191, 181], [197, 225]],
+    ];
+    let mirrored_dog = [3, 2, 1, 0].map(|index| dog[index].map(|[x, y]| [255 - x, y]));
+    for (drawing, legs, hidden) in [
         (
             include_bytes!("fixtures/animal-rig/dog.png").as_slice(),
-            [62, 114, 153, 202],
-            196,
+            dog,
             false,
         ),
         (
             include_bytes!("fixtures/animal-rig/giraffe.png").as_slice(),
-            [65, 115, 145, 197],
-            225,
+            giraffe,
             false,
         ),
         (
             include_bytes!("fixtures/animal-rig/dog-mirrored.png").as_slice(),
-            [53, 102, 141, 193],
-            196,
+            mirrored_dog,
             false,
         ),
         (
             include_bytes!("fixtures/animal-rig/dog-hidden.png").as_slice(),
-            [62, 114, 153, 202],
-            196,
+            dog,
             true,
         ),
     ] {
@@ -1804,23 +1897,23 @@ async fn four_leg_preview_fits_clear_drawings_and_marks_a_missing_leg() {
             }
         );
         let origin = &preview["origin"];
-        for (index, foot_x) in feet.into_iter().enumerate() {
+        let bones = preview["bones"].as_array().unwrap();
+        for (index, coordinates) in legs.into_iter().enumerate() {
             if hidden && index == 1 {
                 continue;
             }
-            let name = format!("leg_{}_foot", index + 1);
-            let foot = preview["bones"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|bone| bone["name"] == name)
-                .unwrap();
-            let x = foot["position"][0].as_f64().unwrap() + origin[0].as_f64().unwrap();
-            let y = foot["position"][1].as_f64().unwrap() + origin[1].as_f64().unwrap();
-            assert!(
-                (x - f64::from(foot_x)).hypot(y - f64::from(foot_y)) <= 14.0,
-                "{name}: {x}, {y}"
-            );
+            for (part, [expected_x, expected_y]) in
+                ["root", "knee", "foot"].into_iter().zip(coordinates)
+            {
+                let name = format!("leg_{}_{part}", index + 1);
+                let joint = bones.iter().find(|bone| bone["name"] == name).unwrap();
+                let x = joint["position"][0].as_f64().unwrap() + origin[0].as_f64().unwrap();
+                let y = joint["position"][1].as_f64().unwrap() + origin[1].as_f64().unwrap();
+                assert!(
+                    (x - f64::from(expected_x)).hypot(y - f64::from(expected_y)) <= 14.0,
+                    "{name}: {x}, {y}"
+                );
+            }
         }
         let response = post_json(
             app.clone(),

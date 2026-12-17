@@ -8,7 +8,7 @@ test('Winged Rigs move wings and flippers on the ground in each Show Mode', asyn
   const { process } = globalThis as typeof globalThis & {
     process: { env: Record<string, string | undefined> };
   };
-  const server = process.env.BIRTHDAY_BASH_SHOW_URL;
+  const server = process.env.BIRTHDAY_BASH_WINGED_URL;
   if (!server) throw new Error('Show test server did not start');
   const player = await context.newPage();
   const stage = await context.newPage();

@@ -66,7 +66,7 @@ pub(super) async fn upload(
             drawing.clone(),
             state.pose_detector.as_ref(),
             &PreviewOptions::default(),
-            options.update_character != Some(true),
+            options.update_character == Some(false),
         )
         .ok_or(RETRY)?;
         fs::create_dir(&directory).map_err(internal_error)?;
@@ -97,7 +97,7 @@ pub(super) async fn reprocess(
     if options.rotation_steps > 3
         || !(-30..=30).contains(&options.threshold_offset)
         || options.nudged_joints.len() > 17
-        || (options.update_character == Some(true)
+        || (options.update_character != Some(false)
             && options.rig_type.is_some_and(RigKind::is_animal))
     {
         return Err((StatusCode::BAD_REQUEST, "Check the preview settings."));
@@ -116,7 +116,7 @@ pub(super) async fn reprocess(
             drawing,
             state.pose_detector.as_ref(),
             &options,
-            options.update_character != Some(true),
+            options.update_character == Some(false),
         )
         .ok_or(RETRY)?;
         write_preview(&draft, id, cutout, options.update_character).map(Json)

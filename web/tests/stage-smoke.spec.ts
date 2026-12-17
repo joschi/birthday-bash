@@ -522,6 +522,13 @@ test.describe('phone preview', () => {
     const freshRig: Rig = await (await page.request.get(fresh.rig_url)).json();
     expect(freshRig.bones[1].position[0]).toBeGreaterThan(torsoX + 10);
     expect(freshRig.mesh.skin).toBeDefined();
+    await expect(
+      page.getByRole('radio', { name: 'Update My Character' }),
+    ).toBeChecked();
+    await expect(send).toBeEnabled();
+    const repeated = await publish();
+    expect(repeated.id).toBe(fresh.id);
+    expect(repeated.slot).toBe(fresh.slot);
     await expect(stage.getByText(fresh.name, { exact: true })).toBeVisible();
     await expect(stage.getByText(updated.name, { exact: true })).toBeVisible();
     expect(errors).toEqual([]);
