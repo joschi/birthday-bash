@@ -1,7 +1,7 @@
 matplotlib==3.11.2
 numpy==2.5.5
 onnx==1.23.2
-opencv-python==4.14.0.94
+opencv-python==5.1.0.95
 Pillow==11.3.0
 torch==2.7.1
 torchvision==0.22.1
