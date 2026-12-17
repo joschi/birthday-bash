@@ -351,8 +351,8 @@ pub(super) fn free_slot(conn: &Connection) -> Result<Option<u8>> {
     let mut filled = [false; 10];
     {
         let mut statement = conn.prepare("SELECT slot FROM characters WHERE slot IS NOT NULL")?;
-        for slot in statement.query_map([], |row| row.get::<_, usize>(0))? {
-            filled[slot?] = true;
+        for slot in statement.query_map([], |row| row.get::<_, u8>(0))? {
+            filled[usize::from(slot?)] = true;
         }
     }
     Ok(filled
