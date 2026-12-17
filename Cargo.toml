@@ -13,7 +13,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 imageproc = { version = "0.27.0", default-features = false }
 local-ip-address = "0.6"
 mime_guess = "2.0"
-ort = { version = "=2.0.0-rc.15", features = ["coreml"] }
+ort = "=2.0.0-rc.15"
 qrcode = "0.15"
 rand = "0.9"
 rusqlite = { version = "0.33", features = ["bundled"] }
@@ -25,6 +25,9 @@ tokio = { version = "1.44", features = ["full"] }
 tower-http = { version = "0.7", features = ["fs"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+ort = { version = "=2.0.0-rc.15", features = ["coreml"] }
 
 [dev-dependencies]
 futures-util = "0.3"

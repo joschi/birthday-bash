@@ -69,6 +69,7 @@ if [[ $platform == macos-arm64 ]]; then
     versioned_library=libonnxruntime.$version.dylib
     cp "$work/$runtime/lib/$versioned_library" "$bundle/"
     ln -s "$versioned_library" "$bundle/libonnxruntime.dylib"
+    cp -P "$work/$runtime/lib/libonnxruntime.1.dylib" "$bundle/"
 else
     cp -P "$work/$runtime/lib/"libonnxruntime*.so* "$bundle/"
 fi
