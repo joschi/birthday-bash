@@ -25,11 +25,12 @@ pub(super) enum RigKind {
     Humanoid,
     Wobble,
     FourLeg,
+    Winged,
 }
 
 impl RigKind {
     pub(super) fn is_animal(self) -> bool {
-        matches!(self, Self::FourLeg)
+        matches!(self, Self::FourLeg | Self::Winged)
     }
 
     pub(super) fn as_str(self) -> &'static str {
@@ -37,6 +38,7 @@ impl RigKind {
             Self::Humanoid => "humanoid",
             Self::Wobble => "wobble",
             Self::FourLeg => "four_leg",
+            Self::Winged => "winged",
         }
     }
 }
@@ -142,12 +144,17 @@ impl Rig {
         } else {
             RigKind::Wobble
         });
-        if kind == RigKind::FourLeg {
+        let animal_fit = match kind {
+            RigKind::FourLeg => Some(animal::fit_four_leg(texture)?),
+            RigKind::Winged => Some(animal::fit_winged(texture)?),
+            RigKind::Humanoid | RigKind::Wobble => None,
+        };
+        if let Some(animal_fit) = animal_fit {
             let animal::AnimalFit {
                 mut bones,
                 mut uncertain_joints,
                 layers,
-            } = animal::fit_four_leg(texture)?;
+            } = animal_fit;
             uncertain_joints.retain(|name| !nudged_joints.contains_key(*name));
             for bone in &mut bones {
                 bone.position = nudge(bone.name, bone.position);

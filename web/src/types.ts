@@ -7,7 +7,7 @@ export type Track = 'dance' | 'happy_birthday' | 'twinkle' | 'twinkle_slow';
 export interface Character {
   id: string;
   name: string;
-  rig_type: 'wobble' | 'humanoid' | 'four_leg';
+  rig_type: 'wobble' | 'humanoid' | 'four_leg' | 'winged';
   slot: number | null;
   texture_url: string;
   rig_url: string;

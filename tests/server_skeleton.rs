@@ -202,6 +202,226 @@ async fn json_body(response: axum::response::Response) -> serde_json::Value {
 }
 
 #[tokio::test]
+async fn winged_rig_fits_spread_wings_and_lowered_flippers() {
+    let dir = TempDir::new().unwrap();
+    let app = build_test_app(dir.path(), "http://127.0.0.1:8080/join", None).await;
+
+    for (drawing, wings) in [
+        (
+            include_bytes!("fixtures/animal-rig/bird.png").as_slice(),
+            [
+                [110.0, 99.0],
+                [74.0, 91.0],
+                [32.0, 116.0],
+                [146.0, 99.0],
+                [182.0, 91.0],
+                [224.0, 116.0],
+            ],
+        ),
+        (
+            include_bytes!("fixtures/animal-rig/penguin.png").as_slice(),
+            [
+                [104.0, 103.0],
+                [80.0, 132.0],
+                [60.0, 166.0],
+                [152.0, 103.0],
+                [176.0, 132.0],
+                [196.0, 166.0],
+            ],
+        ),
+    ] {
+        let response = upload_drawing_to(app.clone(), "/api/previews", drawing).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let id = json_body(response).await["id"].as_str().unwrap().to_owned();
+        let response = post_json(
+            app.clone(),
+            &format!("/api/previews/{id}"),
+            serde_json::json!({"rig_type": "winged", "update_character": false}),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let preview = json_body(response).await;
+        assert_eq!(preview["rig_type"], "winged");
+        assert_eq!(preview["uncertain_joints"], serde_json::json!([]));
+        let names = [
+            "left_wing_root",
+            "left_wing_elbow",
+            "left_wing_tip",
+            "right_wing_root",
+            "right_wing_elbow",
+            "right_wing_tip",
+            "left_leg_root",
+            "left_leg_knee",
+            "left_leg_foot",
+            "right_leg_root",
+            "right_leg_knee",
+            "right_leg_foot",
+            "torso",
+            "head",
+        ];
+        let body = [
+            [115.0, 167.0],
+            [113.0, 194.0],
+            [108.0, 218.0],
+            [141.0, 167.0],
+            [143.0, 194.0],
+            [148.0, 218.0],
+            [128.0, 133.0],
+            [128.0, 60.0],
+        ];
+        for (name, [x, y]) in names.into_iter().zip(wings.into_iter().chain(body)) {
+            let bone = preview["bones"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|bone| bone["name"] == name)
+                .unwrap();
+            let placed = |axis: usize| {
+                bone["position"][axis].as_f64().unwrap() + preview["origin"][axis].as_f64().unwrap()
+            };
+            assert!(
+                (placed(0) - x).hypot(placed(1) - y) <= 14.0,
+                "{name}: {bone}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn winged_rig_marks_the_hidden_wing() {
+    use serde_json::json;
+
+    let dir = TempDir::new().unwrap();
+    let app = build_test_app(dir.path(), "http://127.0.0.1:8080/join", None).await;
+    let mut drawing = image::load_from_memory(include_bytes!("fixtures/animal-rig/bird.png"))
+        .unwrap()
+        .to_luma8();
+    for (x, _, pixel) in drawing.enumerate_pixels_mut() {
+        if x < 97 {
+            *pixel = image::Luma([250]);
+        }
+    }
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    drawing
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    let response = upload_drawing_to(app.clone(), "/api/previews", bytes.get_ref()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let initial = json_body(response).await;
+    let draft = format!("/api/previews/{}", initial["id"].as_str().unwrap());
+    let response = post_json(app, &draft, json!({"rig_type": "winged"})).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let preview = json_body(response).await;
+    assert_eq!(preview["rig_type"], "winged");
+    assert_eq!(
+        preview["uncertain_joints"],
+        json!(["left_wing_root", "left_wing_elbow", "left_wing_tip"])
+    );
+}
+
+#[tokio::test]
+async fn touching_flipper_marks_affected_joints_and_keeps_mesh_layers_separate() {
+    use serde_json::json;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let dir = TempDir::new().unwrap();
+    let app = build_test_app(dir.path(), "http://127.0.0.1:8080/join", None).await;
+    let response = upload_drawing_to(
+        app.clone(),
+        "/api/previews",
+        include_bytes!("fixtures/animal-rig/penguin-touching.png"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let initial = json_body(response).await;
+    let draft = format!("/api/previews/{}", initial["id"].as_str().unwrap());
+    let response = post_json(app.clone(), &draft, json!({"rig_type": "winged"})).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let preview = json_body(response).await;
+    assert_eq!(preview["rig_type"], "winged");
+    assert_eq!(
+        preview["uncertain_joints"],
+        json!(["left_wing_elbow", "left_wing_tip", "left_leg_knee"])
+    );
+
+    let response = post_json(
+        app.clone(),
+        &draft,
+        json!({"rig_type": "winged", "nudged_joints": {"left_wing_tip": [60,166]}}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let nudged = json_body(response).await;
+    assert_eq!(
+        nudged["uncertain_joints"],
+        json!(["left_wing_elbow", "left_leg_knee"])
+    );
+    let tip = nudged["bones"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|bone| bone["name"] == "left_wing_tip")
+        .unwrap();
+    for (axis, expected) in [(0, 60), (1, 166)] {
+        assert_eq!(
+            tip["position"][axis].as_f64().unwrap() + nudged["origin"][axis].as_f64().unwrap(),
+            f64::from(expected)
+        );
+    }
+
+    let response = post_json(
+        app.clone(), &format!("{draft}/commit"),
+        json!({"revision": nudged["revision"], "submission": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "Penguin"}),
+    ).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let saved = json_body(response).await;
+    assert_eq!(saved["rig_type"], "winged");
+    let rig: serde_json::Value =
+        serde_json::from_slice(&get(app.clone(), saved["rig_url"].as_str().unwrap()).await)
+            .unwrap();
+    let mut layers: BTreeMap<u64, BTreeSet<&str>> = BTreeMap::new();
+    let mesh = &rig["mesh"];
+    for (triangle, layer) in mesh["triangles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(mesh["layers"].as_array().unwrap())
+    {
+        for vertex in triangle.as_array().unwrap() {
+            for joint in mesh["skin"][vertex.as_u64().unwrap() as usize]["joints"]
+                .as_array()
+                .unwrap()
+            {
+                let name = rig["bones"][joint.as_u64().unwrap() as usize]["name"]
+                    .as_str()
+                    .unwrap();
+                let limb = name.rsplit_once('_').map_or("body", |(limb, _)| limb);
+                layers
+                    .entry(layer.as_u64().unwrap())
+                    .or_default()
+                    .insert(limb);
+            }
+        }
+    }
+    assert!(layers.values().all(|limbs| limbs.len() == 1), "{layers:?}");
+    assert_eq!(
+        layers.values().flatten().copied().collect::<BTreeSet<_>>(),
+        BTreeSet::from(["body", "left_wing", "right_wing", "left_leg", "right_leg"]),
+    );
+
+    let response = post_json(app.clone(), &draft, json!({"rig_type": "wobble"})).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let wobble = json_body(response).await;
+    assert_eq!(wobble["uncertain_joints"], json!([]));
+    let response = post_json(
+        app, &format!("{draft}/commit"),
+        json!({"revision": wobble["revision"], "submission": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "name": "Wobble Penguin"}),
+    ).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(json_body(response).await["rig_type"], "wobble");
+}
+
+#[tokio::test]
 async fn preview_reprocesses_cached_drawing_and_commits_each_submission_once() {
     use image::{GrayImage, ImageFormat, Luma};
     use serde_json::json;

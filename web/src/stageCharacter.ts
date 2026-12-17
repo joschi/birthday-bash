@@ -8,6 +8,7 @@ import {
 } from './characterDeformer';
 import type { PerformanceFrame } from './performanceTrack';
 import type { Character } from './types';
+import { animateWinged } from './wingedMotion';
 
 export async function loadStageCharacter(
   character: Character,
@@ -92,6 +93,9 @@ export async function loadStageCharacter(
         }
         retargetPose(rig.bones, turns, pose);
         mesh.position.y = pop * pop * 0.7;
+      } else if (character.rig_type === 'winged') {
+        animateWinged(rig.bones, turns, phase);
+        retargetPose(rig.bones, turns, pose);
       } else {
         const stretch = Math.sin(phase) * 0.065;
         const sway = Math.sin(phase * 0.7) * 0.08 * height;
