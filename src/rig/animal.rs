@@ -2,6 +2,12 @@ use image::RgbaImage;
 
 use super::Bone;
 
+mod winged;
+
+pub(super) fn fit_winged(texture: &RgbaImage) -> Option<AnimalFit> {
+    winged::fit(texture)
+}
+
 pub(super) struct AnimalFit {
     pub bones: Vec<Bone>,
     pub uncertain_joints: Vec<&'static str>,

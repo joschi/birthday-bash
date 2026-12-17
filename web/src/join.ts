@@ -187,6 +187,7 @@ export function mountJoin(root: HTMLElement): () => void {
               <option value="humanoid">Humanoid Rig</option>
               <option value="wobble">Wobble Rig</option>
               <option value="four_leg" data-create-only>Four legs</option>
+              <option value="winged" data-create-only>Two legs and two wings</option>
             </select>
           </fieldset>
           <fieldset class="character-choice" hidden>
@@ -241,6 +242,7 @@ export function mountJoin(root: HTMLElement): () => void {
     humanoid: {},
     wobble: {},
     four_leg: {},
+    winged: {},
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   let busy = false;
