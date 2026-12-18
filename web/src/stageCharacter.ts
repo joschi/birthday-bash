@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import { type BvhMotion, type MotionName, retargetPose } from './bvhMotion';
+import {
+  type BvhMotion,
+  createNarrowTorsoMotion,
+  type MotionName,
+  retargetPose,
+} from './bvhMotion';
 import {
   type CharacterDeformer,
   createRestPose,
@@ -39,6 +44,9 @@ export async function loadStageCharacter(
   const born = performance.now();
   const pose = createRestPose(rig.bones);
   const turns: (number | undefined)[] = new Array(rig.bones.length);
+  const narrowTorso = rig.narrow_torso
+    ? createNarrowTorsoMotion(rig.bones)
+    : undefined;
   const steppingJoints =
     character.rig_type === 'four_leg'
       ? [1, 2, 3, 4].map((leg) => ({
@@ -87,6 +95,7 @@ export async function loadStageCharacter(
             motion.wave.addTurns(waveTime, 0.8, rig.bones, turns);
           }
         }
+        narrowTorso?.(turns);
         retargetPose(rig.bones, turns, pose);
         mesh.position.y = beatBounce + pop * pop * 0.7;
         mesh.scale.y = 1 + pop * 0.15;

@@ -8,6 +8,7 @@ import type {
 
 interface StageFixtures {
   stagePin: boolean;
+  stagePoseModel: boolean;
   stage: { url: string; pin?: string };
 }
 

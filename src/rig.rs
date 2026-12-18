@@ -16,6 +16,8 @@ pub(super) struct Rig {
     pub bones: Vec<Bone>,
     #[serde(skip)]
     pub uncertain_joints: Vec<&'static str>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    narrow_torso: bool,
     mesh: Mesh,
 }
 
@@ -165,6 +167,7 @@ impl Rig {
                 bones,
                 mesh,
                 uncertain_joints,
+                narrow_torso: false,
             });
         }
         if kind == RigKind::Humanoid {
@@ -199,6 +202,12 @@ impl Rig {
                 })
             });
             mesh.skin_humanoid(&joints);
+            if narrow_torso.is_some() {
+                mesh.join_humanoid_layers();
+                if let Some(neck) = fit_neck(texture, &joints) {
+                    mesh.skin_head(neck);
+                }
+            }
             let bones = JOINTS
                 .into_iter()
                 .zip(joints)
@@ -213,6 +222,7 @@ impl Rig {
                 bones,
                 mesh,
                 uncertain_joints,
+                narrow_torso: narrow_torso.is_some(),
             });
         }
 
@@ -236,6 +246,7 @@ impl Rig {
             kind,
             bones: Vec::from(bones),
             uncertain_joints: Vec::new(),
+            narrow_torso: false,
             mesh,
         })
     }
@@ -266,20 +277,7 @@ fn fit_narrow_torso(
     let run_at = |row: u32| {
         let fraction = (f64::from(row) - shoulder_y) / torso_height;
         let x = shoulder_x + fraction * (hip_x - shoulder_x);
-        let search = (height * 0.05).ceil();
-        let start = (x - search).ceil().max(0.0) as u32;
-        let end = (x + search).floor().min(f64::from(texture.width() - 1)) as u32;
-        let ink = |column| texture.get_pixel(column, row)[3] != 0;
-        let column = (start..=end)
-            .filter(|&column| ink(column))
-            .min_by(|&a, &b| {
-                (f64::from(a) - x)
-                    .abs()
-                    .total_cmp(&(f64::from(b) - x).abs())
-            })?;
-        let left = (0..column).rev().find(|&column| !ink(column))? + 1;
-        let right = (column + 1..texture.width()).find(|&column| !ink(column))? - 1;
-        Some((f64::from(left + right) / 2.0, right - left + 1))
+        ink_run_near(texture, row, x)
     };
 
     let mut trunk_width = 0;
@@ -313,6 +311,56 @@ fn fit_narrow_torso(
         nearest
     };
     Some([attachment(shoulder_y, -1)?, attachment(hip_y, 1)?])
+}
+
+fn ink_run_near(texture: &RgbaImage, row: u32, x: f64) -> Option<(f64, u32)> {
+    let search = (f64::from(texture.height()) * 0.05).ceil();
+    let start = (x - search).ceil().max(0.0) as u32;
+    let end = (x + search).floor().min(f64::from(texture.width() - 1)) as u32;
+    let ink = |column| texture.get_pixel(column, row)[3] != 0;
+    let column = (start..=end)
+        .filter(|&column| ink(column))
+        .min_by(|&a, &b| {
+            (f64::from(a) - x)
+                .abs()
+                .total_cmp(&(f64::from(b) - x).abs())
+        })?;
+    let left = (0..column).rev().find(|&column| !ink(column))? + 1;
+    let right = (column + 1..texture.width()).find(|&column| !ink(column))? - 1;
+    Some((f64::from(left + right) / 2.0, right - left + 1))
+}
+
+fn fit_neck(texture: &RgbaImage, joints: &[[f64; 2]; 17]) -> Option<[f64; 2]> {
+    let [nose_x, nose_y] = joints[Nose as usize];
+    let [shoulder_x, shoulder_y] = joints[LeftShoulder as usize];
+    let span = shoulder_y - nose_y;
+    if nose_y < 0.0 || shoulder_y >= f64::from(texture.height()) || span < 4.0 {
+        return None;
+    }
+    let first = (nose_y + span * 0.25).ceil() as u32;
+    let last = (shoulder_y - span * 0.25).floor() as u32;
+    let runs = (first..=last).filter_map(|row| {
+        let fraction = (f64::from(row) - nose_y) / span;
+        let x = nose_x + (shoulder_x - nose_x) * fraction;
+        ink_run_near(texture, row, x).map(|(_, width)| (row, width))
+    });
+    let (_, minimum) = runs.clone().min_by_key(|&(_, width)| width)?;
+    if f64::from(minimum) > f64::from(texture.height()) * 0.04 {
+        return None;
+    }
+    let (row, _) = runs
+        .into_iter()
+        .find(|&(_, width)| width * 2 <= minimum * 3)?;
+    let top = f64::from(row);
+    let bottom = top + (shoulder_y - top) * 0.7;
+    // Keep an arm drawn beside the face on its own joint chain.
+    if [LeftElbow, RightElbow, LeftWrist, RightWrist]
+        .into_iter()
+        .any(|joint| joints[joint as usize][1] < bottom)
+    {
+        return None;
+    }
+    Some([top, bottom])
 }
 
 fn snap_to_figure(texture: &RgbaImage, [x, y]: [f64; 2]) -> Option<[f64; 2]> {
@@ -461,6 +509,48 @@ impl Mesh {
             },
             |layer| layer as u8,
         );
+    }
+
+    fn join_humanoid_layers(&mut self) {
+        let mut coincident = HashMap::<_, Vec<usize>>::new();
+        for (index, [x, y]) in self.vertices.iter().enumerate() {
+            coincident
+                .entry((x.to_bits(), y.to_bits()))
+                .or_default()
+                .push(index);
+        }
+        for group in coincident.values().filter(|group| group.len() > 1) {
+            let mut influences: [(usize, f64); JOINTS.len()] =
+                std::array::from_fn(|joint| (joint, 0.0));
+            for &index in group {
+                let skin = &self.skin[index];
+                for (joint, weight) in skin.joints.into_iter().zip(skin.weights) {
+                    influences[joint].1 += weight;
+                }
+            }
+            influences.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let [(a, first), (b, second), ..] = influences;
+            let fraction = first / (first + second);
+            // Coincident edges use the same weights and keep their depth layers.
+            for &index in group {
+                self.skin[index] = VertexSkin {
+                    joints: [a, b],
+                    weights: [fraction, 1.0 - fraction],
+                };
+            }
+        }
+    }
+
+    fn skin_head(&mut self, [top, bottom]: [f64; 2]) {
+        for (&[_, y], skin) in self.vertices.iter().zip(&mut self.skin) {
+            if y <= bottom {
+                let shoulder = ((y - top) / (bottom - top)).clamp(0.0, 1.0);
+                *skin = VertexSkin {
+                    joints: [Nose as usize, LeftShoulder as usize],
+                    weights: [1.0 - shoulder, shoulder],
+                };
+            }
+        }
     }
 
     fn skin_animal(&mut self, bones: &[Bone], layers: &[Vec<usize>]) {

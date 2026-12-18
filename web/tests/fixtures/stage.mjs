@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -10,10 +10,20 @@ const root = fileURLToPath(new URL('../../../', import.meta.url));
 
 export const test = base.extend({
   stagePin: [false, { option: true }],
-  stage: async ({ stagePin }, use) => {
+  stagePoseModel: [false, { option: true }],
+  stage: async ({ stagePin, stagePoseModel }, use, testInfo) => {
+    const model = join(root, 'assets', 'drawn_humanoid_pose.onnx');
+    if (stagePoseModel) {
+      try {
+        await access(model);
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        testInfo.skip(true, 'Requires the trained pose model in assets/.');
+      }
+    }
     const directory = await mkdtemp(join(tmpdir(), 'birthday-bash-e2e-'));
     try {
-      // Use starter assets and the stub pose detector in browser tests.
+      // Use the stub pose detector unless the test asks for the trained model.
       const assets = join(directory, 'assets');
       await mkdir(assets);
       await Promise.all(
@@ -21,6 +31,8 @@ export const test = base.extend({
           symlink(join(root, 'assets', name), join(assets, name), 'dir'),
         ),
       );
+      if (stagePoseModel)
+        await symlink(model, join(assets, 'drawn_humanoid_pose.onnx'), 'file');
       const server = spawn(
         join(root, 'target/debug/birthday-bash'),
         [

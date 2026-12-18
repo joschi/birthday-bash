@@ -39,6 +39,50 @@ export function retargetPose(
   });
 }
 
+export function createNarrowTorsoMotion(bones: readonly RigBone[]) {
+  const index = (name: string) => bones.findIndex((bone) => bone.name === name);
+  const leftShoulder = index('left_shoulder');
+  const rightShoulder = index('right_shoulder');
+  const rightHip = index('right_hip');
+  const nose = index('nose');
+  const limbs = ['left', 'right'].map((side) => ({
+    elbow: index(`${side}_elbow`),
+    wrist: index(`${side}_wrist`),
+    knee: index(`${side}_knee`),
+    ankle: index(`${side}_ankle`),
+  }));
+
+  function limitTurn(
+    turns: Turns,
+    joint: number,
+    parent: number,
+    limit: number,
+  ) {
+    // Keep the turn continuous as the BVH angle passes through a full rotation.
+    const turn = parent + limit * Math.sin((turns[joint] ?? parent) - parent);
+    turns[joint] = turn;
+    return turn;
+  }
+
+  return (turns: Turns) => {
+    // Both shoulders and hips attach to the same stroke.
+    const torso =
+      0.2 *
+      (Math.sin(turns[leftShoulder] ?? 0) +
+        Math.sin(turns[rightShoulder] ?? 0));
+    turns[leftShoulder] = torso;
+    turns[rightShoulder] = torso;
+    turns[rightHip] = 0;
+    limitTurn(turns, nose, torso, 0.4);
+    for (const { elbow, wrist, knee, ankle } of limbs) {
+      const arm = limitTurn(turns, elbow, torso, 0.95);
+      limitTurn(turns, wrist, arm, 0.75);
+      const leg = limitTurn(turns, knee, 0, 0.65);
+      limitTurn(turns, ankle, leg, 0.65);
+    }
+  };
+}
+
 // Each vector ends at the joint whose rest offset it turns.
 const sourceSegments: Record<string, readonly [string, string]> = {
   nose: ['LeftArm', 'Head'],

@@ -14,6 +14,7 @@ export interface RigBone {
 
 export interface Rig {
   bones: RigBone[];
+  narrow_torso?: boolean;
   mesh: {
     vertices: [number, number][];
     triangles: [number, number, number][];
