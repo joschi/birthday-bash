@@ -1,13 +1,18 @@
 import { expect, test } from './fixtures/stage.mjs';
 
-test.use({ stagePoseModel: true, viewport: { width: 960, height: 720 } });
+test.use({
+  stagePoseModel: true,
+  viewport: { width: 960, height: 720 },
+  deviceScaleFactor: 1,
+});
 
 const loopFrames = 128;
+const loopSeconds = (16 * 60) / 87;
 
 test('a stick figure stays connected through Dance Party', async ({
   context,
   page: stage,
-  stage: { url },
+  stage: { url, writeFrames },
 }) => {
   test.setTimeout(60_000);
   const player = await context.newPage();
@@ -52,9 +57,11 @@ test('a stick figure stays connected through Dance Party', async ({
     /.+/,
   );
 
-  const frames = await stage
+  const sampling = { loopFrames, loopSeconds, capture: Boolean(writeFrames) };
+  const { frames, recording } = await stage
     .getByTestId('stage-canvas')
-    .evaluate(async (canvas: HTMLCanvasElement, loopFrames) => {
+    .evaluate(async (canvas: HTMLCanvasElement, sampling) => {
+      const { loopFrames, loopSeconds, capture } = sampling;
       const gl = canvas.getContext('webgl2');
       if (!gl) throw new Error('WebGL2 is unavailable');
       const offset = Number(document.documentElement.dataset.audioOffset);
@@ -63,8 +70,15 @@ test('a stick figure stays connected through Dance Party', async ({
       const height = gl.drawingBufferHeight;
       const rgba = new Uint8Array(width * height * 4);
       const samples = [];
+      const recording = [];
+      const crop = document.createElement('canvas');
+      crop.width = 120;
+      crop.height = 200;
+      const output = capture ? crop.getContext('2d') : null;
+      if (capture && !output) throw new Error('Canvas 2D is unavailable');
+      const pixels = output?.createImageData(crop.width, crop.height);
       for (let frame = 0; frame <= loopFrames + 4; frame++) {
-        const seconds = (frame / loopFrames) * ((16 * 60) / 87);
+        const seconds = (frame / loopFrames) * loopSeconds;
         document.documentElement.dataset.audioTime = String(seconds - offset);
         await new Promise<void>((resolve) =>
           requestAnimationFrame(() => {
@@ -72,6 +86,22 @@ test('a stick figure stays connected through Dance Party', async ({
             resolve();
           }),
         );
+        if (output && pixels) {
+          // Use the same crop and background in both recordings.
+          for (let row = 0; row < crop.height; row++) {
+            const start = ((216 + crop.height - 1 - row) * width + 22) * 4;
+            pixels.data.set(
+              rgba.subarray(start, start + crop.width * 4),
+              row * crop.width * 4,
+            );
+          }
+          output.putImageData(pixels, 0, 0);
+          output.globalCompositeOperation = 'destination-over';
+          output.fillStyle = '#2c224b';
+          output.fillRect(0, 0, crop.width, crop.height);
+          recording.push(crop.toDataURL());
+          continue;
+        }
         const ink = new Set<number>();
         let bottom = height;
         let top = -1;
@@ -127,8 +157,12 @@ test('a stick figure stays connected through Dance Party', async ({
         );
         samples.push({ frame, parts, armSpan, legSpan, faceArea });
       }
-      return samples;
-    }, loopFrames);
+      return { frames: samples, recording };
+    }, sampling);
+  if (writeFrames) {
+    await writeFrames(recording, loopFrames / loopSeconds);
+    return;
+  }
   expect(
     frames.filter(({ parts }) => parts.length !== 1),
     'Connected silhouette',

@@ -14,6 +14,7 @@
     "check:browsers": "node tests/check-browsers.mjs",
     "pretest:e2e": "npm run build && cargo build --manifest-path ../Cargo.toml --bin birthday-bash",
     "test:e2e": "playwright test --project=chromium",
+    "test:stick-figure": "node scripts/check-stick-figure.mjs",
     "pretest:stage-load": "npm run pretest:e2e",
     "test:stage-load": "playwright test --project=chromium-load",
     "pretest:e2e:webkit": "npm run pretest:e2e",

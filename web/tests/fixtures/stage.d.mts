@@ -9,7 +9,11 @@ import type {
 interface StageFixtures {
   stagePin: boolean;
   stagePoseModel: boolean;
-  stage: { url: string; pin?: string };
+  stage: {
+    url: string;
+    pin?: string;
+    writeFrames?: (frames: string[], framesPerSecond: number) => Promise<void>;
+  };
 }
 
 export const test: TestType<

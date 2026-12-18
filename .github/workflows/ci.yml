@@ -56,11 +56,16 @@ jobs:
           case "$BROWSER_SPEC" in
             join-webkit.spec.ts) browser=webkit; test_script=test:e2e:webkit ;;
             stage-load.spec.ts) browser=chromium; test_script=test:stage-load ;;
+            stick-figure-dance.spec.ts) browser=chromium; test_script=test:stick-figure ;;
             *) browser=chromium; test_script=test:e2e ;;
           esac
           npm exec -- playwright install --with-deps "$browser"
-          pattern=${BROWSER_SPEC//./\\.}
-          npm run "$test_script" -- "/tests/${pattern}$"
+          if [[ "$test_script" == test:stick-figure ]]; then
+            npm run "$test_script"
+          else
+            pattern=${BROWSER_SPEC//./\\.}
+            npm run "$test_script" -- "/tests/${pattern}$"
+          fi
 
       - name: Upload browser failure artifacts
         if: failure()

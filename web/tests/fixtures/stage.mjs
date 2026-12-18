@@ -1,7 +1,15 @@
 import { spawn } from 'node:child_process';
-import { access, mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { test as base } from '@playwright/test';
@@ -12,15 +20,32 @@ export const test = base.extend({
   stagePin: [false, { option: true }],
   stagePoseModel: [false, { option: true }],
   stage: async ({ stagePin, stagePoseModel }, use, testInfo) => {
-    const model = join(root, 'assets', 'drawn_humanoid_pose.onnx');
+    const model = resolve(
+      root,
+      process.env.BIRTHDAY_BASH_POSE_MODEL ?? 'assets/drawn_humanoid_pose.onnx',
+    );
     if (stagePoseModel) {
       try {
-        await access(model);
+        await access(model, constants.R_OK);
       } catch (error) {
+        if (process.env.BIRTHDAY_BASH_REQUIRE_POSE_MODEL === '1') {
+          throw new Error(`Cannot read the trained pose model at ${model}`, {
+            cause: error,
+          });
+        }
         if (error.code !== 'ENOENT') throw error;
-        testInfo.skip(true, 'Requires the trained pose model in assets/.');
+        testInfo.skip(
+          true,
+          'Requires a trained pose model. See scripts/pose/README.md.',
+        );
       }
     }
+    const binary =
+      process.env.BIRTHDAY_BASH_STAGE_BINARY ??
+      join(root, 'target/debug/birthday-bash');
+    if (!isAbsolute(binary))
+      throw new Error('BIRTHDAY_BASH_STAGE_BINARY must be an absolute path.');
+    const capture = process.env.BIRTHDAY_BASH_STAGE_CAPTURE;
     const directory = await mkdtemp(join(tmpdir(), 'birthday-bash-e2e-'));
     try {
       // Use the stub pose detector unless the test asks for the trained model.
@@ -34,7 +59,7 @@ export const test = base.extend({
       if (stagePoseModel)
         await symlink(model, join(assets, 'drawn_humanoid_pose.onnx'), 'file');
       const server = spawn(
-        join(root, 'target/debug/birthday-bash'),
+        binary,
         [
           '--port',
           '0',
@@ -85,7 +110,24 @@ export const test = base.extend({
             if (match) resolve({ url: match[1], pin: match[2] });
           });
         });
-        await use(stage);
+        await use({
+          ...stage,
+          writeFrames: capture
+            ? async (frames, framesPerSecond) => {
+                await mkdir(capture, { recursive: true });
+                for (const [index, frame] of frames.entries()) {
+                  await writeFile(
+                    join(capture, `${index}.png`),
+                    Buffer.from(frame.split(',')[1], 'base64'),
+                  );
+                }
+                await writeFile(
+                  join(capture, 'frames.json'),
+                  JSON.stringify({ framesPerSecond }),
+                );
+              }
+            : undefined,
+        });
       } finally {
         server.kill();
         await closed;
