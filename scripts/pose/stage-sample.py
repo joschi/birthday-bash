@@ -23,6 +23,7 @@ class ArchiveReader:
         self.version = None
         self.length = None
         self.response = None
+        self.next_progress = 1024 ** 3
 
     def close(self):
         if self.response is not None:
@@ -58,6 +59,10 @@ class ArchiveReader:
                 if not chunk and self.length is not None and self.offset < self.length:
                     raise OSError("Archive connection closed before the end")
                 self.offset += len(chunk)
+                if self.offset >= self.next_progress:
+                    total = f" of {self.length}" if self.length is not None else ""
+                    print(f"Read {self.offset}{total} archive bytes", flush=True)
+                    self.next_progress += 1024 ** 3
                 return chunk
             except (OSError, HTTPException) as error:
                 self.close()
@@ -92,6 +97,7 @@ def stage(archive, destination, manifest):
         return
 
     total = len(pending)
+    print(f"Need {total} selected Drawings", flush=True)
     with closing(ArchiveReader(archive)) as stream, tarfile.open(fileobj=stream, mode="r|*") as bundle:
         for member in bundle:
             name = PurePosixPath(member.name).as_posix()
@@ -117,6 +123,7 @@ def main():
     parser.add_argument("--destination", type=Path, required=True)
     parser.add_argument("--archive", default="https://dl.fbaipublicfiles.com/amateur_drawings/amateur_drawings.tar")
     parser.add_argument("--baseline-paths", type=Path, required=True, help="one archive path per line")
+    parser.add_argument("--exclude-paths", type=Path, help="archive paths to exclude from training and validation")
     parser.add_argument("--size", type=int, required=True)
     parser.add_argument("--reserve-size", type=int, required=True)
     parser.add_argument("--seed", type=int, default=42)
@@ -124,7 +131,10 @@ def main():
 
     baseline_paths = args.baseline_paths.read_text(encoding="utf-8").splitlines()
     reserve = sample(args.annotations, args.reserve_size, args.seed + 1, baseline_paths)
-    train_validation = sample(args.annotations, args.size, args.seed, [item["file"] for item in reserve])
+    excluded = [item["file"] for item in reserve]
+    if args.exclude_paths:
+        excluded.extend(args.exclude_paths.read_text(encoding="utf-8").splitlines())
+    train_validation = sample(args.annotations, args.size, args.seed, excluded)
     manifest = {"train-validation": train_validation, "test-reserve": reserve}
     args.destination.mkdir(parents=True, exist_ok=True)
     manifest_path = args.destination / "sample.json"

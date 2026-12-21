@@ -77,6 +77,78 @@ its Drawing IDs and archive paths to `dataset/splits.json`.
 Use the same sample and seed for each input size. Give each run its own
 `--work-dir` and `--assets-dir` so each ONNX export has a separate path.
 
+## Compare and record a pose run
+
+Build the server with `cargo build --release --bin birthday-bash`. Run the
+commands below from the repository root with the pose Python environment.
+
+Prepare two manifests, one for calibration and one for release evaluation.
+Each is a JSON list with both humanoid and non-humanoid Drawings. File paths
+are relative to the manifest and must stay inside its directory. Set `source`
+to the archive path for Drawings from Meta, including copies and conversions.
+Give each Drawing a unique case ID and record its SHA-256 digest.
+
+```json
+[
+  {"case": "stick-01", "file": "stick.png", "expected": "humanoid", "sha256": "<digest>"},
+  {"case": "dog-01", "file": "dog.png", "expected": "non-humanoid", "sha256": "<digest>"}
+]
+```
+
+Use the calibration set to choose the model and cutoff. Use the release set
+to check that choice. Include narrow stick figures and non-humanoid Drawings
+that could produce false Humanoid Rigs. Give the run these inputs in a JSON
+file. Paths in this file are relative to the repository root.
+
+```json
+{
+  "run_dir": "data/pose-run",
+  "annotations": "data/pose-inputs/annotations.json",
+  "weights": "data/pose-inputs/yolov8n-pose.pt",
+  "baseline_assets": "assets",
+  "baseline_paths": "data/pose-inputs/baseline-paths.txt",
+  "calibration_manifest": "data/pose-inputs/calibration/manifest.json",
+  "release_manifest": "data/pose-inputs/release/manifest.json",
+  "sample_size": 5000,
+  "reserve_size": 100,
+  "seed": 42,
+  "image_sizes": [320, 512],
+  "epochs": 24,
+  "batch": 16,
+  "device": "mps",
+  "hardware": {
+    "macos-arm64": "<owner or Apple silicon test location>",
+    "linux-x86_64": "<owner or physical Linux AVX2 test location>"
+  }
+}
+```
+
+1. Run `python scripts/pose/run.py config.json`. This validates both manifests,
+   streams the sample, trains the candidates on the same splits, and compares
+   their upload previews on the calibration set. Read `status.json` in the
+   run directory for progress, logs, model digests, and check results. Repeat
+   the command with the same configuration to resume. The archive scan starts
+   from the beginning after a process restart. It keeps files already saved.
+2. Select the candidate and fix its cutoff using calibration results. To test a
+   cutoff without retraining, run `python scripts/pose/run.py config.json --phase calibration
+   --candidate-assets CANDIDATE_DIR --cutoff VALUE`. Use the export path in
+   `status.json` for the chosen cutoff. Omit `--cutoff` to compare an existing
+   export. The report lists missed Humanoid Rigs and false Humanoid Rigs by case.
+3. Run `python scripts/pose/run.py config.json --phase release --candidate-assets CANDIDATE_DIR`.
+   This binds the release set to that model digest for this run. If Rig selection
+   passes, review the anonymous preview images in the recorded review directory.
+   Count each joint that needs a drag once. Fill in `counts.csv` for the same
+   humanoid Drawings on both models. Repeat the command with `--corrections COUNTS.csv`.
+   The candidate must select the correct Rig at least as often and need fewer
+   corrections on those Drawings. If evaluation changes the model or cutoff,
+   make a new run with fresh release Drawings.
+4. On each release machine run `python scripts/pose/run.py config.json --phase hardware
+   --target TARGET --candidate-assets CANDIDATE_DIR`. Use `macos-arm64` and
+   `linux-x86_64` on their respective hardware. Copy the config, `status.json`
+   and the selected export to the other machine if necessary. Bring back the
+   updated `status.json` and check log before the next check.
+   A release passes when Rig selection, joint review, and both hardware checks pass.
+
 ## Verify the model
 
 ```sh

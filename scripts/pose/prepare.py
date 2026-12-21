@@ -162,6 +162,17 @@ def convert(args):
     return dataset / "pose.yaml"
 
 
+def set_detection_cutoff(graph, confidence):
+    import onnx
+
+    if not 0.55 <= confidence <= 1.0:
+        raise ValueError("The model cutoff must be between 0.55 and 1.0")
+    onnx.helper.set_model_props(graph, {
+        **{item.key: item.value for item in graph.metadata_props},
+        "birthday_bash_min_detection_confidence": str(confidence),
+    })
+
+
 def train_and_export(args, dataset):
     config_dir = args.work_dir / "ultralytics"
     config_dir.mkdir(exist_ok=True)
@@ -199,10 +210,7 @@ def train_and_export(args, dataset):
     ))
     graph = onnx.load(exported)
     if args.min_detection_confidence is not None:
-        onnx.helper.set_model_props(graph, {
-            **{item.key: item.value for item in graph.metadata_props},
-            "birthday_bash_min_detection_confidence": str(args.min_detection_confidence),
-        })
+        set_detection_cutoff(graph, args.min_detection_confidence)
     onnx.checker.check_model(graph)
     output, = graph.graph.output
     dims = [dim.dim_value for dim in output.type.tensor_type.shape.dim]

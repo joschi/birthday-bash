@@ -2,6 +2,7 @@
 
 Record the archive SHA-256, machine, OS and browser versions, results, and date for each run.
 Record the owner or test location for each physical-device check in the release ticket when work starts.
+For pose experiments, record both assignments in the [pose run](../scripts/pose/README.md#compare-and-record-a-pose-run).
 
 ## Upload and Stage load
 
