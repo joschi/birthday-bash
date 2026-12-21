@@ -9,6 +9,7 @@ use ort::value::{Tensor, TensorElementType, ValueType};
 const KEYPOINT_COUNT: usize = 17;
 const OUTPUT_CHANNELS: usize = 5 + KEYPOINT_COUNT * 3;
 const MIN_DETECTION_CONFIDENCE: f32 = 0.55;
+const DETECTION_CONFIDENCE_METADATA: &str = "birthday_bash_min_detection_confidence";
 const MIN_KEYPOINT_CONFIDENCE: f32 = 0.35;
 const MIN_VISIBLE_KEYPOINTS: usize = 8;
 
@@ -121,6 +122,7 @@ impl Keypoint {
 pub struct OrtPoseDetector {
     session: Mutex<Session>,
     input_size: u32,
+    min_detection_confidence: f32,
 }
 
 impl OrtPoseDetector {
@@ -147,9 +149,21 @@ impl OrtPoseDetector {
             "Expected a static square pose model input up to 640 pixels"
         );
         let input_size = *width as u32;
+        let min_detection_confidence =
+            if let Some(value) = session.metadata()?.custom(DETECTION_CONFIDENCE_METADATA) {
+                let confidence: f32 = value.parse().context("Invalid pose detection cutoff")?;
+                ensure!(
+                    (MIN_DETECTION_CONFIDENCE..=1.0).contains(&confidence),
+                    "Pose detection cutoff must be between {MIN_DETECTION_CONFIDENCE} and 1.0"
+                );
+                confidence
+            } else {
+                MIN_DETECTION_CONFIDENCE
+            };
         Ok(Self {
             session: Mutex::new(session),
             input_size,
+            min_detection_confidence,
         })
     }
 }
@@ -283,7 +297,7 @@ impl OrtPoseDetector {
         for candidate in 0..candidates {
             let value = |channel: usize| values[channel * candidates + candidate];
             let confidence = value(4);
-            if !(MIN_DETECTION_CONFIDENCE..=1.0).contains(&confidence)
+            if !(self.min_detection_confidence..=1.0).contains(&confidence)
                 || best
                     .as_ref()
                     .is_some_and(|pose| pose.confidence >= confidence)

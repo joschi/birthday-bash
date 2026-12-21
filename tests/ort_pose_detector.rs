@@ -25,6 +25,14 @@ fn maps_a_pose_from_model_coordinates_to_the_drawing() -> anyhow::Result<()> {
 }
 
 #[test]
+fn rejects_scores_below_the_model_cutoff() -> anyhow::Result<()> {
+    let detector = OrtPoseDetector::load("tests/fixtures/pose/contract-confidence.onnx")?;
+    let drawing = RgbImage::from_pixel(100, 50, Rgb([255; 3]));
+    assert!(detector.detect(&drawing)?.is_none());
+    Ok(())
+}
+
+#[test]
 #[ignore = "requires a locally trained model and a release build on target hardware"]
 fn detects_golden_drawings_in_under_50_ms() -> anyhow::Result<()> {
     let model = std::env::var_os("BIRTHDAY_BASH_POSE_MODEL")

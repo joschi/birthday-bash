@@ -13,3 +13,5 @@
   0.9, and 17 copies of the keypoint `[32, 32, 0.75]`.
   The release check uses it with the cake Drawing. Its confident keypoints
   fall inside the cutout, so the server returns a Humanoid Rig.
+- `contract-confidence.onnx` uses the same graph with a model cutoff of `0.95`.
+  The detector rejects its `0.9` score.

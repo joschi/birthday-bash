@@ -50,6 +50,32 @@ keypoints, with visibility preserved.
 - Use `--assets-dir` to choose another export directory. The default destination
   is `assets/drawn_humanoid_pose.onnx`. Treat a small subset model as an iteration
   artifact until it passes the golden test.
+- Use `--min-detection-confidence` to store a cutoff measured for that model in
+  the ONNX export. The detector uses `0.55` when the export has no cutoff.
+
+## Stream a fixed sample
+
+Use `stage-sample.py` to read the resized archive online and keep only the
+selected files. Supply one archive path per line in `--baseline-paths` for
+all Drawings that the baseline model used for training or validation.
+The download can reconnect after a read error. A new process reads the archive
+from the start and keeps the selected files already saved.
+
+```sh
+python scripts/pose/stage-sample.py \
+  --annotations /path/to/amateur_drawings_annotations.json \
+  --destination data/pose-5000 --baseline-paths /path/to/baseline-paths.txt \
+  --size 5000 --reserve-size 100
+```
+
+Use `--images data/pose-5000/train-validation` and
+`--sample-manifest data/pose-5000/sample.json` in `prepare.py`. The test
+reserve excludes both the baseline archive paths and the new sample.
+Choose the test Drawings from this reserve before training. Each run writes
+its Drawing IDs and archive paths to `dataset/splits.json`.
+
+Use the same sample and seed for each input size. Give each run its own
+`--work-dir` and `--assets-dir` so each ONNX export has a separate path.
 
 ## Verify the model
 

@@ -11,8 +11,6 @@ import random
 import shutil
 import tempfile
 
-from PIL import Image
-
 COCO_KEYPOINTS = (
     "nose left_eye right_eye left_ear right_ear left_shoulder right_shoulder "
     "left_elbow right_elbow left_wrist right_wrist left_hip right_hip "
@@ -32,7 +30,7 @@ def stratified_order(groups, rng):
     return [(stratum, item) for _, _, stratum, item in sorted(ranked)]
 
 
-def select_drawings(args):
+def select_drawings(args, excluded_paths=(), included_ids=None):
     with args.annotations.open(encoding="utf-8") as source:
         data = json.load(source)
     categories = [category["id"] for category in data["categories"]
@@ -47,8 +45,13 @@ def select_drawings(args):
 
     groups = defaultdict(list)
     missing = 0
+    golden_path = next((drawing["file_name"] for drawing in data["images"]
+                        if drawing["id"] == GOLDEN_DRAWING_ID), None)
+    excluded_paths = set(excluded_paths) | {golden_path}
     for drawing in sorted(data["images"], key=lambda item: item["id"]):
-        if drawing["id"] == GOLDEN_DRAWING_ID:
+        if drawing["file_name"] in excluded_paths:
+            continue
+        if included_ids is not None and drawing["id"] not in included_ids:
             continue
         poses = annotations[drawing["id"]]
         if not poses:
@@ -112,7 +115,19 @@ def yolo_label(annotation, width, height):
 
 
 def convert(args):
-    selected, validation = select_drawings(args)
+    from PIL import Image
+
+    requested = None
+    if args.sample_manifest:
+        sample = json.loads(args.sample_manifest.read_text(encoding="utf-8"))["train-validation"]
+        requested = {item["id"]: item["file"] for item in sample}
+        if len(requested) != len(sample) or len(set(requested.values())) != len(sample):
+            raise ValueError("The sample manifest contains repeated IDs or paths")
+    selected, validation = select_drawings(args, included_ids=requested)
+    if requested is not None:
+        actual = {drawing_id: source.relative_to(args.images).as_posix() for drawing_id, source, _ in selected}
+        if actual != requested:
+            raise ValueError("Training sample differs from the sample manifest")
     dataset = args.work_dir / "dataset"
     if dataset.exists():
         raise ValueError(f"Dataset directory already exists: {dataset}")
@@ -122,6 +137,7 @@ def convert(args):
         for split in ("train", "val"):
             (stage / "images" / split).mkdir(parents=True)
             (stage / "labels" / split).mkdir(parents=True)
+        manifest = {"train": [], "val": []}
         for drawing_id, source, poses in selected:
             split = "val" if drawing_id in validation else "train"
             with Image.open(source) as drawing:
@@ -133,6 +149,8 @@ def convert(args):
             (stage / "labels" / split / f"{drawing_id}.txt").write_text(
                 "\n".join(labels) + "\n", encoding="utf-8"
             )
+            manifest[split].append({"id": drawing_id, "file": source.relative_to(args.images).as_posix()})
+        (stage / "splits.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         (stage / "pose.yaml").write_text(
             f"path: {json.dumps(str(dataset))}\n"
             "train: images/train\nval: images/val\nnames: {0: humanoid}\n"
@@ -180,11 +198,18 @@ def train_and_export(args, dataset):
         simplify=False, nms=False, device="cpu",
     ))
     graph = onnx.load(exported)
+    if args.min_detection_confidence is not None:
+        onnx.helper.set_model_props(graph, {
+            **{item.key: item.value for item in graph.metadata_props},
+            "birthday_bash_min_detection_confidence": str(args.min_detection_confidence),
+        })
     onnx.checker.check_model(graph)
     output, = graph.graph.output
     dims = [dim.dim_value for dim in output.type.tensor_type.shape.dim]
     if len(dims) != 3 or dims[:2] != [1, 56] or dims[2] <= 0:
         raise ValueError(f"Unexpected pose tensor shape: {dims}")
+    if args.min_detection_confidence is not None:
+        onnx.save(graph, exported)
     args.assets_dir.mkdir(parents=True, exist_ok=True)
     target = args.assets_dir / "drawn_humanoid_pose.onnx"
     with tempfile.TemporaryDirectory(dir=args.assets_dir) as temporary:
@@ -201,11 +226,13 @@ def main():
     parser.add_argument("--work-dir", type=Path, required=True)
     parser.add_argument("--assets-dir", type=Path, default=Path("assets"))
     parser.add_argument("--subset-size", type=int, help="number of Drawings across both splits")
+    parser.add_argument("--sample-manifest", type=Path, help="use the sample from stage-sample.py")
     parser.add_argument("--allow-partial", action="store_true", help="use only files present in a partial archive")
     parser.add_argument("--convert-only", action="store_true")
     parser.add_argument("--weights", type=Path, help="local yolov8n-pose.pt checkpoint")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--image-size", type=int, default=320)
+    parser.add_argument("--min-detection-confidence", type=float, help="store a model cutoff in the ONNX export")
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--batch", type=int, default=16)
     parser.add_argument("--device", default="cpu", help="cpu, mps, or a CUDA device number")
@@ -214,10 +241,14 @@ def main():
     args.work_dir = args.work_dir.resolve()
     if args.allow_partial and args.subset_size is None:
         parser.error("--allow-partial requires --subset-size")
+    if args.sample_manifest and args.subset_size is not None:
+        parser.error("Use only one of --sample-manifest and --subset-size")
     if not args.convert_only and (args.weights is None or not args.weights.is_file()):
         parser.error("Provide a local checkpoint with --weights")
     if args.image_size not in range(32, 641, 32):
         parser.error("--image-size must be a multiple of 32 from 32 to 640")
+    if args.min_detection_confidence is not None and not 0.55 <= args.min_detection_confidence <= 1.0:
+        parser.error("--min-detection-confidence must be between 0.55 and 1.0")
     if args.epochs < 1 or args.batch < 1:
         parser.error("--epochs and --batch must be positive")
     try:
