@@ -84,11 +84,11 @@ cp docs/release.md "$bundle/README.md"
 source_name=birthday-bash-source
 source_dir=$work/$source_name
 mkdir -p "$source_dir/scripts/pose" "$source_dir/web"
-cp -R LICENSE.txt Cargo.toml Cargo.lock Makefile build.rs GLOSSARY.md \
+cp -R LICENSE.txt README.md Cargo.toml Cargo.lock Makefile build.rs GLOSSARY.md \
     src tests docs "$bundle/assets" "$source_dir/"
 cp scripts/*.sh "$source_dir/scripts/"
 cp scripts/pose/*.{md,py,txt} "$source_dir/scripts/pose/"
-cp -R web/index.html web/*.{json,ts} web/src web/tests "$source_dir/web/"
+cp -R web/index.html web/*.{json,ts} web/scripts web/src web/tests "$source_dir/web/"
 
 archive_directory() (
     cd "$work"

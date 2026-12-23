@@ -9,7 +9,7 @@ inference. It needs no Python installation or internet connection at runtime.
    [Amateur Drawings Dataset](https://github.com/facebookresearch/AnimatedDrawings#amateur-drawings-dataset).
    The archive is about 50 GB. Make space for both the archive and the extracted files.
    Extract it into a directory that contains `amateur_drawings/`.
-2. Download the [YOLOv8n-pose checkpoint](https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8n-pose.pt).
+2. Download the [YOLO26n-pose checkpoint](https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n-pose.pt).
 3. Set up the training environment while online.
 
    ```sh
@@ -31,7 +31,7 @@ Run from the repo root. Use an unused work directory for each run.
 python scripts/pose/prepare.py \
   --annotations /path/to/amateur_drawings_annotations.json \
   --images /path/to/extracted-archive \
-  --weights /path/to/yolov8n-pose.pt \
+  --weights /path/to/yolo26n-pose.pt \
   --work-dir /path/to/pose-iteration \
   --subset-size 512 --device mps --batch 8 --epochs 10
 ```
@@ -104,7 +104,7 @@ file. Paths in this file are relative to the repository root.
 {
   "run_dir": "data/pose-run",
   "annotations": "data/pose-inputs/annotations.json",
-  "weights": "data/pose-inputs/yolov8n-pose.pt",
+  "weights": "data/pose-inputs/yolo26n-pose.pt",
   "baseline_assets": "assets",
   "baseline_paths": "data/pose-inputs/baseline-paths.txt",
   "calibration_manifest": "data/pose-inputs/calibration/manifest.json",

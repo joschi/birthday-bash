@@ -84,5 +84,5 @@ macOS 27.3.1. The table shows the time per Drawing after warm-up.
 | Matched YOLOv8n-pose | 5.41 ms | 10.30 ms |
 | YOLO26n-pose | 5.52 ms | 11.16 ms |
 
-The Linux x86_64 AVX2 check is pending. Release approval requires that
-check on the selected YOLO26n-pose export.
+The maintainer approved release of this export with only the macOS hardware
+results. The Linux x86_64 AVX2 check was skipped for this release.

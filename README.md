@@ -46,10 +46,14 @@ and gzip. Run the commands from the repository root.
 
 ### 1. Train and export the pose model
 
-Birthday Bash uses one YOLOv8n-pose model to find humanoid figures and their
+Birthday Bash uses one YOLO26n-pose model to find humanoid figures and their
 17 keypoints. The server uses these keypoints to make a Humanoid Rig. If the
 model file is absent, the server starts with automatic humanoid pose detection
 off.
+
+To use the released model, download `drawn_humanoid_pose.onnx` from the
+[Birthday Bash release](https://github.com/joschi/birthday-bash/releases/tag/v0.1.0).
+Put it in `assets/` and continue with step 2.
 
 1. Make a directory for the training inputs.
 
@@ -69,8 +73,8 @@ off.
    tar -xf data/pose-inputs/amateur_drawings.tar -C data/pose-inputs
    ```
 
-4. Download the [YOLOv8n-pose checkpoint](https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8n-pose.pt)
-   to `data/pose-inputs/yolov8n-pose.pt`.
+4. Download the [YOLO26n-pose checkpoint](https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n-pose.pt)
+   to `data/pose-inputs/yolo26n-pose.pt`.
 5. Create and activate a Python virtual environment. Install the training
    dependencies while connected to the internet.
 
@@ -87,7 +91,7 @@ off.
    python scripts/pose/prepare.py \
      --annotations data/pose-inputs/amateur_drawings_annotations.json \
      --images data/pose-inputs \
-     --weights data/pose-inputs/yolov8n-pose.pt \
+     --weights data/pose-inputs/yolo26n-pose.pt \
      --work-dir data/pose-training \
      --device cpu
    ```

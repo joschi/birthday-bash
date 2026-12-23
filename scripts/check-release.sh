@@ -46,7 +46,7 @@ cmp "$bundle/assets/birthday-bash-source.tar.gz" source.tar.gz
 tar -xzf source.tar.gz
 cmp "$license" birthday-bash-source/LICENSE.txt
 cmp "$bundle/assets/drawn_humanoid_pose.onnx" birthday-bash-source/assets/drawn_humanoid_pose.onnx
-for source in Cargo.lock src/main.rs web/package-lock.json web/src/main.ts scripts/package-release.sh; do
+for source in README.md Cargo.lock src/main.rs web/package-lock.json web/scripts/check-dependencies.mjs web/src/main.ts scripts/package-release.sh; do
     test -s "birthday-bash-source/$source"
 done
 # Request the script named by the embedded HTML.

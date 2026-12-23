@@ -238,7 +238,7 @@ def main():
     parser.add_argument("--sample-manifest", type=Path, help="use the sample from stage-sample.py")
     parser.add_argument("--allow-partial", action="store_true", help="use only files present in a partial archive")
     parser.add_argument("--convert-only", action="store_true")
-    parser.add_argument("--weights", type=Path, help="local yolov8n-pose.pt checkpoint")
+    parser.add_argument("--weights", type=Path, help="local Ultralytics pose checkpoint")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--image-size", type=int, default=320)
     parser.add_argument("--min-detection-confidence", type=float, help="store a model cutoff in the ONNX export")
