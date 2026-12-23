@@ -52,18 +52,19 @@ test('Winged Rigs move wings and flippers on the ground in each Show Mode', asyn
     .getByRole('button', { name: 'Start Stage & Audio', exact: true })
     .click();
   const canvas = stage.getByTestId('stage-canvas');
-  const shape = (slot: number) =>
+  const shape = (center: number) =>
     canvas.evaluate(
-      (el: HTMLCanvasElement, slot) =>
+      (el: HTMLCanvasElement, center) =>
         new Promise<{ floor: number; columns: number[] }>((resolve) => {
           requestAnimationFrame(() => {
             const gl = el.getContext('webgl2');
             if (!gl) throw new Error('WebGL2 is unavailable');
             const width = Math.ceil(gl.drawingBufferWidth / 5);
+            const left = Math.round(gl.drawingBufferWidth * center - width / 2);
             const height = gl.drawingBufferHeight;
             const pixels = new Uint8Array(width * height * 4);
             gl.readPixels(
-              width * slot,
+              left,
               0,
               width,
               height,
@@ -81,7 +82,7 @@ test('Winged Rigs move wings and flippers on the ground in each Show Mode', asyn
             resolve({ floor, columns });
           });
         }),
-      slot,
+      center,
     );
 
   const mode = host.getByRole('combobox', { name: 'Show Mode', exact: true });
@@ -95,15 +96,19 @@ test('Winged Rigs move wings and flippers on the ground in each Show Mode', asyn
     await mode.selectOption(name);
     await play.click();
     await expect(cue).toBeVisible();
-    for (const [slot, name] of ['Penguin', 'Bird'].entries()) {
-      await expect(stage.getByText(name, { exact: true })).toBeVisible();
-      const first = await shape(slot);
+    for (const name of ['Penguin', 'Bird']) {
+      const label = stage.getByText(name, { exact: true });
+      await expect(label).toBeVisible();
+      const center = await label.evaluate(
+        (el: HTMLElement) => Number.parseFloat(el.style.left) / 100,
+      );
+      const first = await shape(center);
       const area = first.columns.reduce((sum, height) => sum + height, 0);
       expect(area).toBeGreaterThan(0);
       await expect
         .poll(
           async () => {
-            const current = await shape(slot);
+            const current = await shape(center);
             expect(Math.abs(current.floor - first.floor)).toBeLessThanOrEqual(
               1,
             );

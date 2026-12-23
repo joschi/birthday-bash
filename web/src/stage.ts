@@ -143,7 +143,7 @@ export function mountStage(root: HTMLElement): () => void {
     (status) => {
       wsStatusEl.textContent = status;
     },
-    (room) => {
+    (room, initial) => {
       const url = showModes[room.backdrop].backdrop;
       if (backdrop.getAttribute('src') !== url) backdrop.src = url;
       birthday.hidden = room.show_mode !== 'birthday_bash';
@@ -155,7 +155,7 @@ export function mountStage(root: HTMLElement): () => void {
         room.birthday_age === null ? '' : `Age ${room.birthday_age}`;
       curtains.hidden = room.show_mode !== 'rhyme_theater';
       audio.setRoom(room);
-      stageRenderer.setRoom(room);
+      stageRenderer.setRoom(room, initial);
       stageCountEl.textContent = `${room.active_stage_count}/${STAGE_CAPACITY} on Stage`;
       qrUrlEl.textContent = room.join_url;
       qrBoxEl.hidden = !room.show_qr;

@@ -226,7 +226,7 @@ export function mountHost(root: HTMLElement): () => void {
 
     const active = room.characters.filter(({ slot }) => slot !== null);
     const backstage = room.characters.filter(({ slot }) => slot === null);
-    stageCount.textContent = `${active.length}/${STAGE_CAPACITY} slots in use`;
+    stageCount.textContent = `${active.length} of ${STAGE_CAPACITY} Characters on Stage`;
     backstageCount.textContent = backstage.length
       ? `${backstage.length} waiting`
       : 'No Characters waiting';
@@ -259,10 +259,7 @@ export function mountHost(root: HTMLElement): () => void {
 
     if (character.slot !== null) {
       const spotlight = spotlightId === id;
-      const slot = document.createElement('span');
-      slot.textContent = `Slot ${character.slot + 1}`;
       actions.append(
-        slot,
         button(
           'Send Backstage',
           () => void mutate({ action: 'send_backstage', id }),
@@ -287,12 +284,8 @@ export function mountHost(root: HTMLElement): () => void {
         const label = document.createElement('label');
         label.textContent = 'Replace on Stage';
         replacement.append(new Option('Select a Character', ''));
-        for (const other of active) {
-          if (other.slot !== null)
-            replacement.append(
-              new Option(`Slot ${other.slot + 1} · ${other.name}`, other.id),
-            );
-        }
+        for (const other of active)
+          replacement.append(new Option(other.name, other.id));
         bring.disabled = true;
         replacement.addEventListener('change', () => {
           bring.disabled = !replacement.value;

@@ -53,18 +53,19 @@ test('a Four-Leg Character steps in all three Show Modes', async ({
     .click();
   await expect(stage.getByText('Dog', { exact: true })).toBeVisible();
   const canvas = stage.getByTestId('stage-canvas');
-  const readShape = (slot: number) =>
+  const readShape = (center: number) =>
     canvas.evaluate(
-      (el: HTMLCanvasElement, slot) =>
+      (el: HTMLCanvasElement, center) =>
         new Promise<number[]>((resolve) => {
           requestAnimationFrame(() => {
             const gl = el.getContext('webgl2');
             if (!gl) throw new Error('WebGL2 is unavailable');
             const width = Math.floor(gl.drawingBufferWidth / 5);
+            const left = Math.round(gl.drawingBufferWidth * center - width / 2);
             const height = gl.drawingBufferHeight;
             const pixels = new Uint8Array(width * height * 4);
             gl.readPixels(
-              width * slot,
+              left,
               0,
               width,
               height,
@@ -79,7 +80,7 @@ test('a Four-Leg Character steps in all three Show Modes', async ({
             resolve(columns);
           });
         }),
-      slot,
+      center,
     );
   const mode = host.getByRole('combobox', { name: 'Show Mode', exact: true });
   const play = host.getByRole('button', { name: 'Play', exact: true });
@@ -92,15 +93,19 @@ test('a Four-Leg Character steps in all three Show Modes', async ({
     await mode.selectOption(show);
     await play.click();
     await expect(cue).toBeVisible();
-    for (const [slot, [, name]] of references.entries()) {
-      await expect(stage.getByText(name, { exact: true })).toBeVisible();
-      const first = await readShape(slot);
+    for (const [, name] of references) {
+      const label = stage.getByText(name, { exact: true });
+      await expect(label).toBeVisible();
+      const center = await label.evaluate(
+        (el: HTMLElement) => Number.parseFloat(el.style.left) / 100,
+      );
+      const first = await readShape(center);
       const area = first.reduce((sum, height) => sum + height, 0);
       expect(area).toBeGreaterThan(0);
       // A vertical bounce keeps the sum in each column the same.
       await expect
         .poll(async () => {
-          const current = await readShape(slot);
+          const current = await readShape(center);
           expect(current.some((height) => height > 0)).toBe(true);
           return (
             current.reduce(

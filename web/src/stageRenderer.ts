@@ -2,6 +2,14 @@ import * as THREE from 'three';
 import { type BvhMotion, loadBvhMotion, type MotionName } from './bvhMotion';
 import { type PerformanceFrame, performanceTracks } from './performanceTrack';
 import { loadStageCharacter, type StageCharacter } from './stageCharacter';
+import {
+  offStage,
+  type StageMove,
+  type StagePosition,
+  sampleMove,
+  stagePosition,
+  startMove,
+} from './stageLayout';
 import type { Character, RoomState } from './types';
 
 interface StageEntry {
@@ -9,10 +17,15 @@ interface StageEntry {
   controller: AbortController;
   visual?: StageCharacter;
   failed?: boolean;
+  position: StagePosition;
+  move?: StageMove;
+  lift: number;
+  departing: boolean;
+  waitingFor?: { id: string; until: number };
 }
 
 export interface StageRendererHandle {
-  setRoom: (room: RoomState) => void;
+  setRoom: (room: RoomState, initial: boolean) => void;
   dispose: () => void;
 }
 
@@ -68,39 +81,73 @@ export function createStageRenderer(
       });
   };
 
-  const positionCharacter = ({ character, visual }: StageEntry) => {
-    if (!visual || character.slot === null) return;
-    const slot = character.slot;
-    const front = slot >= 5;
-    const column = slot % 5;
-    const y = front ? -3.85 : -1.65;
-    const fraction = (column + (front ? 0.58 : 0.42)) / 5;
+  const positionCharacter = ({
+    character,
+    visual,
+    position,
+    lift,
+    departing,
+  }: StageEntry) => {
+    if (!visual) return;
     const stageWidth = camera.right - camera.left;
     const paddedWidth = visual.aspect * 1.08 + 0.18;
-    const height = Math.min(1.7, stageWidth / paddedWidth);
-    const halfWidth = (height * paddedWidth) / 2;
-    const x = THREE.MathUtils.clamp(
-      camera.left + stageWidth * fraction,
-      camera.left + halfWidth,
-      camera.right - halfWidth,
+    const height = Math.min(
+      1.7,
+      (stageWidth * position.cellWidth) / paddedWidth,
     );
-    visual.group.position.set(x, y, front ? 1 : 0);
+    const x = camera.left + stageWidth * position.x;
+    visual.group.position.set(x, position.y, position.depth);
     visual.group.scale.setScalar(height);
-    visual.label.style.left = `${((x - camera.left) / stageWidth) * 100}%`;
-    visual.label.style.top = `${((camera.top - y + 0.08) / frustumHeight) * 100}%`;
-    visual.label.textContent = character.name;
-    visual.label.hidden = !showNameplates;
-    if (character.id === spotlightId) {
+    const labelY = position.y + lift * height;
+    visual.label.style.left = `${position.x * 100}%`;
+    visual.label.style.top = `${((camera.top - labelY + 0.08) / frustumHeight) * 100}%`;
+    if (!departing && character.id === spotlightId) {
       spotlight.style.left = visual.label.style.left;
-      spotlight.style.top = `${((camera.top - y - height / 2) / frustumHeight) * 100}%`;
+      spotlight.style.top = `${((camera.top - labelY - height / 2) / frustumHeight) * 100}%`;
       spotlight.style.width = `${(height * paddedWidth * 1.25 * root.clientHeight) / frustumHeight}px`;
       spotlight.hidden = false;
+    }
+  };
+  const placeCharacter = (
+    entry: StageEntry,
+    target: StagePosition,
+    now: number,
+    initial: boolean,
+  ) => {
+    if (initial) {
+      entry.position = target;
+      entry.move = undefined;
+      entry.lift = 0;
+    } else {
+      const current = entry.move?.to ?? entry.position;
+      if (
+        target.x === current.x &&
+        target.y === current.y &&
+        target.depth === current.depth &&
+        target.cellWidth === current.cellWidth
+      )
+        return;
+      const strength = entry.move
+        ? sampleMove(entry.move, now).travel.strength
+        : 0;
+      entry.move = startMove(entry.position, target, now, strength);
+      if (!entry.move) entry.position = target;
     }
   };
   const removeCharacter = (entry: StageEntry) => {
     entry.controller.abort();
     entry.visual?.dispose();
     entries.delete(entry.character.id);
+  };
+  const startExit = (entry: StageEntry, now: number) => {
+    entry.waitingFor = undefined;
+    placeCharacter(entry, offStage(entry.position), now, false);
+    if (!entry.move) removeCharacter(entry);
+  };
+  const releaseExits = (incomingId: string, now: number) => {
+    for (const entry of entries.values()) {
+      if (entry.waitingFor?.id === incomingId) startExit(entry, now);
+    }
   };
 
   const resize = () => {
@@ -129,13 +176,17 @@ export function createStageRenderer(
     } else if (
       turn !== previousTurn ||
       !cueCharacter ||
-      !entries.has(cueCharacter.id)
+      entries.get(cueCharacter.id)?.departing !== false
     ) {
       const occupied = [...entries.values()]
-        .filter(({ visual }) => visual)
+        .filter(({ visual, departing }) => visual && !departing)
         .map(({ character }) => character)
         .sort((a, b) => (a.slot ?? 0) - (b.slot ?? 0));
-      const lastSlot = cueCharacter?.slot;
+      const previous = cueCharacter && entries.get(cueCharacter.id);
+      const previousOnStage = previous && !previous.departing;
+      const lastSlot = previousOnStage
+        ? previous.character.slot
+        : cueCharacter?.slot;
       let index = turn;
       if (
         previousTurn !== undefined &&
@@ -143,7 +194,9 @@ export function createStageRenderer(
         lastSlot != null
       ) {
         const successor = occupied.findIndex(
-          ({ slot }) => slot !== null && slot > lastSlot,
+          ({ slot }) =>
+            slot !== null &&
+            (previousOnStage ? slot > lastSlot : slot >= lastSlot),
         );
         index = Math.max(0, successor) + Math.max(0, turn - previousTurn - 1);
       }
@@ -166,20 +219,42 @@ export function createStageRenderer(
     const performance = performanceFrame();
     updateSpotlight(performance);
     for (const entry of entries.values()) {
-      entry.visual?.animate(
+      if (!entry.visual) continue;
+      if (entry.waitingFor && now >= entry.waitingFor.until) {
+        startExit(entry, now);
+        if (!entry.move) continue;
+      }
+      const sample = entry.move && sampleMove(entry.move, now);
+      if (sample?.finished && entry.departing) {
+        removeCharacter(entry);
+        continue;
+      }
+      const lift = entry.visual.animate(
         now,
         entry.character.slot ?? 0,
         motion,
         performance,
+        sample?.travel,
       );
+      if (sample) {
+        entry.position = sample.position;
+        if (sample.finished) entry.move = undefined;
+      }
+      if (sample || lift !== entry.lift) {
+        entry.lift = lift;
+        positionCharacter(entry);
+      }
     }
     renderer.render(scene, camera);
   };
   rafId = window.requestAnimationFrame(animate);
 
   return {
-    setRoom(room) {
-      const { characters } = room;
+    setRoom(room, initial) {
+      const characters = room.characters
+        .filter(({ slot }) => slot !== null)
+        .sort((a, b) => (a.slot ?? 0) - (b.slot ?? 0));
+      const now = performance.now();
       hostSpotlight = room.spotlight_character_id;
       showNameplates = room.show_nameplates;
 
@@ -191,54 +266,85 @@ export function createStageRenderer(
           requestMotion(performanceMotion);
       }
       const active = new Set(characters.map(({ id }) => id));
+      const previousCount = [...entries.values()].filter(
+        ({ departing }) => !departing,
+      ).length;
+      const incomingByPosition = new Map(
+        characters
+          .filter(({ id }) => !entries.get(id)?.visual)
+          .map(({ id, slot }) => [slot, id]),
+      );
       for (const entry of entries.values()) {
-        if (!active.has(entry.character.id)) removeCharacter(entry);
+        if (entry.visual) entry.visual.label.hidden = !showNameplates;
+        if (active.has(entry.character.id)) continue;
+        if (initial || !entry.visual) {
+          removeCharacter(entry);
+        } else if (entry.waitingFor && !active.has(entry.waitingFor.id)) {
+          startExit(entry, now);
+        } else if (!entry.departing) {
+          entry.departing = true;
+          const replacement = incomingByPosition.get(entry.character.slot);
+          if (previousCount === characters.length && replacement) {
+            entry.move = undefined;
+            entry.waitingFor = { id: replacement, until: now + 3000 };
+          } else {
+            startExit(entry, now);
+          }
+        }
       }
 
-      for (const character of characters) {
+      for (const [index, character] of characters.entries()) {
+        const target = stagePosition(index, characters.length);
         const existing = entries.get(character.id);
-        if (
-          existing &&
-          !existing.failed &&
-          existing.character.rig_url === character.rig_url &&
-          existing.character.texture_url === character.texture_url
-        ) {
+        const unchanged =
+          existing?.character.rig_url === character.rig_url &&
+          existing.character.texture_url === character.texture_url;
+        if (existing) {
           existing.character = character;
+          existing.departing = false;
+          existing.waitingFor = undefined;
+          placeCharacter(existing, target, now, initial);
+          if (existing.visual)
+            existing.visual.label.textContent = character.name;
           positionCharacter(existing);
-          continue;
         }
+        if (unchanged && existing && !existing.failed) continue;
         const controller = new AbortController();
         existing?.controller.abort();
-        const entry: StageEntry = {
+        const entry: StageEntry = existing ?? {
           character,
           controller,
-          visual: existing?.visual,
+          position: initial ? target : offStage(target),
+          lift: 0,
+          departing: false,
         };
+        entry.controller = controller;
+        entry.failed = false;
+        if (!existing) placeCharacter(entry, target, now, initial);
         entries.set(character.id, entry);
-        void loadStageCharacter(
-          character,
-          controller.signal,
-          existing === undefined,
-        )
+        void loadStageCharacter(character, controller.signal)
           .then((visual) => {
             if (controller.signal.aborted) {
               visual.dispose();
               return;
             }
+            const loadedAt = performance.now();
+            if (!entry.visual && entry.move) entry.move.start = loadedAt;
             entry.visual?.dispose();
             entry.visual = visual;
+            visual.label.textContent = entry.character.name;
+            visual.label.hidden = !showNameplates;
             scene.add(visual.group);
             canvas.parentElement?.append(visual.label);
             positionCharacter(entry);
+            releaseExits(character.id, loadedAt);
           })
           .catch((error) => {
             if (!controller.signal.aborted) {
-              if (entry.visual) {
-                entry.failed = true;
-              } else {
-                removeCharacter(entry);
-              }
-              console.error('Could not show Character on Stage', error);
+              entry.failed = true;
+              releaseExits(character.id, performance.now());
+              if (!entry.departing)
+                console.error('Could not show Character on Stage', error);
             }
           });
       }

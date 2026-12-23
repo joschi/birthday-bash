@@ -70,12 +70,14 @@ test('a PIN unlocks the Host Console and Stage controls update a separate tab', 
   expect(uploaded.every(({ status }) => status === 201)).toBe(true);
   expect(uploaded[10].slot).toBeNull();
   await expect(stage.getByTestId('stage-count')).toHaveText('10/10 on Stage');
+  await expect(onStage.getByText('10 of 10 Characters on Stage')).toBeVisible();
+  await expect(onStage.getByText(/^Slot \d+$/)).toHaveCount(0);
   await expect(backstage.getByText('Cake 11', { exact: true })).toBeVisible();
   await expect(stage.getByText('Cake 11', { exact: true })).toHaveCount(0);
 
   await backstage
     .getByLabel('Replace on Stage')
-    .selectOption({ label: 'Slot 1 · Cake 1' });
+    .selectOption({ label: 'Cake 1' });
   await backstage.getByRole('button', { name: 'Bring on Stage' }).click();
   await expect(backstage.getByText('Cake 1', { exact: true })).toBeVisible();
   await expect(stage.getByText('Cake 11', { exact: true })).toBeVisible();

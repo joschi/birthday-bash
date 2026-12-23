@@ -65,9 +65,18 @@ test('a stick figure stays connected through Dance Party', async ({
       const gl = canvas.getContext('webgl2');
       if (!gl) throw new Error('WebGL2 is unavailable');
       const offset = Number(document.documentElement.dataset.audioOffset);
-      // Read the leftmost slot. The Stage floor has alpha below 128.
-      const width = Math.ceil(gl.drawingBufferWidth * 0.25);
+      // Use the Character position to select the same area in each formation.
+      const label = document.querySelector<HTMLElement>('.stage-nameplate');
+      if (!label) throw new Error('The Character has no nameplate');
+      const stageWidth = gl.drawingBufferWidth;
+      const width = Math.ceil(stageWidth * 0.25);
       const height = gl.drawingBufferHeight;
+      const center = (Number.parseFloat(label.style.left) / 100) * stageWidth;
+      const left = Math.max(
+        0,
+        Math.min(stageWidth - width, Math.round(center - width / 2)),
+      );
+      const foot = (1 - Number.parseFloat(label.style.top) / 100) * height;
       const rgba = new Uint8Array(width * height * 4);
       const samples = [];
       const recording = [];
@@ -82,14 +91,24 @@ test('a stick figure stays connected through Dance Party', async ({
         document.documentElement.dataset.audioTime = String(seconds - offset);
         await new Promise<void>((resolve) =>
           requestAnimationFrame(() => {
-            gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+            gl.readPixels(
+              left,
+              0,
+              width,
+              height,
+              gl.RGBA,
+              gl.UNSIGNED_BYTE,
+              rgba,
+            );
             resolve();
           }),
         );
         if (output && pixels) {
-          // Use the same crop and background in both recordings.
+          const cropLeft = Math.round(center - left - crop.width / 2);
+          const cropBottom = Math.round(foot) - 18;
           for (let row = 0; row < crop.height; row++) {
-            const start = ((216 + crop.height - 1 - row) * width + 22) * 4;
+            const start =
+              ((cropBottom + crop.height - 1 - row) * width + cropLeft) * 4;
             pixels.data.set(
               rgba.subarray(start, start + crop.width * 4),
               row * crop.width * 4,

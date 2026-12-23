@@ -5,9 +5,10 @@ take pictures with their phones, and send the Drawings to a local server. The
 server makes an animated Character from each Drawing. The Host controls which
 Characters appear on the Stage.
 
-The Stage has 10 slots. The Host can move Characters between the Stage and
-Backstage. The Host can also select a Show Mode. Each Show Mode controls the
-motion, backdrop, props, and audio.
+The Stage holds up to 10 Characters. Characters move into a centered layout
+when the roster changes. The Host can move Characters between the Stage and
+Backstage and select a Show Mode. Each Show Mode controls the motion, backdrop,
+props, and audio.
 
 ## Run Birthday Bash
 

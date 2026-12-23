@@ -116,7 +116,12 @@ test('the Host directs three Show Modes on a live Stage', async ({
   const audio = stage.locator('html');
   const play = host.getByRole('button', { name: 'Play', exact: true });
   const pause = host.getByRole('button', { name: 'Pause', exact: true });
-  const dancerPose = () => pose([0, 0.2]);
+  const dancerPose = () => pose([0.38, 0.62]);
+  await stage.evaluate(() => {
+    document.documentElement.dataset.frameTime = String(
+      performance.now() + 1000,
+    );
+  });
   const idle = await dancerPose();
 
   expect(idle.width).toBeGreaterThan(0);
@@ -216,6 +221,12 @@ test('the Host directs three Show Modes on a live Stage', async ({
     .filter({ hasText: 'Dancer' })
     .getByRole('button', { name: 'Send Backstage' })
     .click();
+  await expect(stage.getByTestId('stage-count')).toHaveText('2/10 on Stage');
+  await stage.evaluate(() => {
+    document.documentElement.dataset.frameTime = String(
+      performance.now() + 1000,
+    );
+  });
   await expect(stage.getByText('Dancer', { exact: true })).toHaveCount(0);
 
   await pause.click();
@@ -263,21 +274,15 @@ test('the Host directs three Show Modes on a live Stage', async ({
   await expect(star('Star 10')).toBeVisible();
   await expect(stage.getByTestId('stage-count')).toHaveText('10/10 on Stage');
 
-  // Read slot 4 before and after the entrance timer advances.
-  const fourthSlot = () => pose([0.62, 0.75]);
-  const raised = await fourthSlot();
   await stage.evaluate(() => {
     document.documentElement.dataset.frameTime = String(
       performance.now() + 1000,
     );
   });
-  await expect
-    .poll(async () => raised.top - (await fourthSlot()).top)
-    .toBeGreaterThan(0.06);
   await expect(stage.getByText('Up above the world so high')).toBeVisible({
     timeout: 8500,
   });
-  await spotlightIsOn('Star 4');
+  await spotlightIsOn('Dancer');
   await expect(audio).toHaveAttribute('data-audio-starts', '3');
   await expect(audio).toHaveAttribute('data-audio-stops', '2');
   expect((await pose()).width).toBeGreaterThan(0);

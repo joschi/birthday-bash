@@ -190,15 +190,18 @@ fn apply_action(state: &AppState, action: Action) -> Result<StatusCode, HostErro
                 set_slot(&tx, &replace_id, None)?;
                 target
             } else {
-                character::free_slot(&tx).map_err(internal_error)?.ok_or((
-                    StatusCode::CONFLICT,
-                    "The Stage is full. Select a Character to send Backstage.",
-                ))?
+                character::next_stage_position(&tx)
+                    .map_err(internal_error)?
+                    .ok_or((
+                        StatusCode::CONFLICT,
+                        "The Stage is full. Select a Character to send Backstage.",
+                    ))?
             };
             set_slot(&tx, &id, Some(target))?;
         }
         Action::SendBackstage { id } => {
             set_slot(&tx, &id, None)?;
+            character::compact_stage_order(&tx).map_err(internal_error)?;
         }
         Action::Spotlight { id } => {
             if let Some(id) = &id
@@ -216,6 +219,7 @@ fn apply_action(state: &AppState, action: Action) -> Result<StatusCode, HostErro
             if !character::delete_record(&tx, &id).map_err(internal_error)? {
                 return Err(MISSING);
             }
+            character::compact_stage_order(&tx).map_err(internal_error)?;
             deleted_id = Some(id);
         }
         Action::Overlays {

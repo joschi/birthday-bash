@@ -319,7 +319,7 @@ fn register(
         .map_err(internal_error)?;
         (target.id, slot, target.edit_key)
     } else {
-        let slot = free_slot(&tx).map_err(internal_error)?;
+        let slot = next_stage_position(&tx).map_err(internal_error)?;
         let edit_key = random_id();
         tx.execute(
             "INSERT INTO characters (id, name, rig_type, drawing_file, slot, edit_key)
@@ -348,18 +348,25 @@ fn register(
     Ok(Registration::Published(saved))
 }
 
-pub(super) fn free_slot(conn: &Connection) -> Result<Option<u8>> {
-    let mut filled = [false; 10];
-    {
-        let mut statement = conn.prepare("SELECT slot FROM characters WHERE slot IS NOT NULL")?;
-        for slot in statement.query_map([], |row| row.get::<_, u8>(0))? {
-            filled[usize::from(slot?)] = true;
+pub(super) fn next_stage_position(conn: &Connection) -> Result<Option<u8>> {
+    let count = compact_stage_order(conn)?;
+    Ok((count < 10).then_some(count))
+}
+
+pub(super) fn compact_stage_order(conn: &Connection) -> Result<u8> {
+    let positions = conn
+        .prepare("SELECT slot FROM characters WHERE slot IS NOT NULL ORDER BY slot")?
+        .query_map([], |row| row.get::<_, u8>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (index, &old) in (0u8..).zip(&positions) {
+        if index != old {
+            conn.execute(
+                "UPDATE characters SET slot = ?1 WHERE slot = ?2",
+                params![index, old],
+            )?;
         }
     }
-    Ok(filled
-        .iter()
-        .position(|occupied| !occupied)
-        .map(|slot| slot as u8))
+    Ok(positions.len() as u8)
 }
 
 pub(super) fn init_assets(conn: &mut Connection) -> Result<()> {

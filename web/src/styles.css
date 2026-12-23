@@ -39,7 +39,7 @@ body,
 .stage-qr {
   position: absolute;
   right: 20px;
-  bottom: 20px;
+  top: 20px;
   background: rgba(255, 255, 255, 0.95);
   color: #141625;
   padding: 12px;

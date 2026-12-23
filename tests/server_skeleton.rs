@@ -1526,9 +1526,14 @@ async fn host_manages_the_stage_and_backstage_roster_live_and_across_restart() {
             .status(),
         StatusCode::OK
     );
+    let restored = next_room(&mut socket).await;
+    assert_eq!(restored["characters"][2]["id"], characters[3]["id"]);
+    assert_eq!(restored["characters"][9]["id"], outgoing["id"]);
+    let reopened = build_test_app(dir.path(), join_url, None).await;
+    let reopened_roster = json_body(host_request(reopened, None, None).await).await;
     assert_eq!(
-        next_room(&mut socket).await["characters"][2]["id"],
-        outgoing["id"]
+        &reopened_roster["characters"].as_array().unwrap()[..10],
+        restored["characters"].as_array().unwrap().as_slice(),
     );
 
     assert_eq!(

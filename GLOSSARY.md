@@ -31,11 +31,11 @@ A named, persisted entity combining a **Drawing** and its **Rig**, ready to perf
 _Avoid_: Player avatar, actor, performer
 
 **Stage**:
-The live 10-slot performance area displayed full-screen and cast to the TV.
+The live performance area for up to 10 **Characters**, displayed full-screen and cast to the TV.
 _Avoid_: Scene, canvas, screen, TV view
 
 **Backstage**:
-Persisted **Characters** not currently assigned to one of the 10 active **Stage** slots.
+The roster of saved **Characters** that are off **Stage**.
 _Avoid_: Gallery, bench, queue, reserve
 
 **Show Mode**:
@@ -47,5 +47,5 @@ A party guest using a mobile device to upload **Drawings** and send **Characters
 _Avoid_: User, client, participant
 
 **Host**:
-The party operator controlling **Show Modes**, **Stage** slots, **Birthday** personalization, and the **Backstage** roster.
+The party operator who controls **Show Modes**, **Birthday** personalization, and which **Characters** are on **Stage** or **Backstage**.
 _Avoid_: Admin, director, moderator
