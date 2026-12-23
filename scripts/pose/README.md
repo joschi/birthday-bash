@@ -1,6 +1,6 @@
 # Prepare the pose model
 
-Use Python 3.12 for preparation. The server uses Rust and ONNX Runtime for
+Use Python 3.15 for preparation. The server uses Rust and ONNX Runtime for
 inference. It needs no Python installation or internet connection at runtime.
 
 ## Get the inputs
@@ -13,8 +13,8 @@ inference. It needs no Python installation or internet connection at runtime.
 3. Set up the training environment while online.
 
    ```sh
-   python3.12 -m venv .venv-pose
-   . .venv-pose/bin/activate
+   python3.15 -m venv data/pose-venv-3.15
+   . data/pose-venv-3.15/bin/activate
    python -m pip install -r scripts/pose/requirements.txt
    ```
 

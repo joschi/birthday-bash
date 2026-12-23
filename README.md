@@ -40,9 +40,9 @@ The server saves party data in `data/` in the current directory. Use
 ## Build from source
 
 Use the stable Rust toolchain, a C compiler and linker, and Node.js 26 with npm.
-Use Python 3.12 to train the pose model. Use Make to run the model check and
-build the release bundle. The release build also uses Bash, curl, shasum, tar,
-and gzip. Run the commands from the repository root.
+Use Python 3.15 to train the pose model and run the Python tests. Use Make to
+run the model check and build the release bundle. The release build also uses
+Bash, curl, shasum, tar, and gzip. Run the commands from the repository root.
 
 ### 1. Train and export the pose model
 
@@ -79,8 +79,8 @@ Put it in `assets/` and continue with step 2.
    dependencies while connected to the internet.
 
    ```sh
-   python3.12 -m venv data/pose-venv
-   . data/pose-venv/bin/activate
+   python3.15 -m venv data/pose-venv-3.15
+   . data/pose-venv-3.15/bin/activate
    python -m pip install -r scripts/pose/requirements.txt
    ```
 

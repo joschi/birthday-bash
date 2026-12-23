@@ -35,6 +35,11 @@ jobs:
         if: github.event_name != 'workflow_dispatch'
         run: npm --prefix web run install:browsers -- --with-deps
 
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: github.event_name != 'workflow_dispatch'
+        with:
+          python-version: '3.15'
+
       - name: Run checks
         if: github.event_name != 'workflow_dispatch'
         run: make check

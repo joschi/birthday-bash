@@ -24,7 +24,7 @@ lint: build-web
 
 test: build-web
 	cargo test
-	python3 -B -m unittest discover -s scripts/pose -p 'test_*.py'
+	python3.15 -B -m unittest discover -s scripts/pose -p 'test_*.py'
 
 e2e:
 	npm --prefix web run test:e2e
