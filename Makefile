@@ -2,8 +2,8 @@
 
 check: check-fast
 	cargo build --bin birthday-bash
-	npm --prefix web run --ignore-scripts test:e2e
-	npm --prefix web run --ignore-scripts test:stage-load
+	npm --prefix web run --ignore-scripts test:e2e -- --reporter=dot
+	npm --prefix web run --ignore-scripts test:stage-load -- --reporter=dot
 
 check-fast: lint test
 
@@ -27,8 +27,8 @@ test: build-web
 	python3.15 -B -m unittest discover -s scripts/pose -p 'test_*.py'
 
 e2e:
-	npm --prefix web run test:e2e
-	npm --prefix web run --ignore-scripts test:stage-load
+	npm --prefix web run test:e2e -- --reporter=dot
+	npm --prefix web run --ignore-scripts test:stage-load -- --reporter=dot
 
 package:
 	./scripts/package-release.sh

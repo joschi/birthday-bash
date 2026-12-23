@@ -19,6 +19,12 @@ Name the client interface, the expected result, and the events that must overlap
 
 For active playback, name a visible cue that confirms the Show Mode is running. Check that all expected Characters stay visible while they move.
 
+For live Stage changes, specify the event order and what the viewer sees after each event. Use these examples for the cases that apply to the ticket.
+
+- Replace a Character and hold the incoming Rig download. The outgoing Character stays in place. Release the download and check that both Characters start to travel together.
+- Hold a new Character's Rig download. Add Characters until its destination moves to the other side of the Stage. Release the download and check that it enters from the side nearest its new destination.
+- In Rhyme Theater, put the spotlight on C in the order A, B, C, D, E. Send A Backstage, then send C Backstage during the same cue. Check that the spotlight goes to D and playback continues.
+
 ## CI build changes
 
 After you commit a change to the Makefile or CI build steps, run `scripts/check-clean.sh` before you push. It runs `make check-fast` on a temporary copy of `HEAD` with no generated frontend. Pass a revision to check a different tree.
@@ -32,6 +38,8 @@ Finish local builds, including Linux builds under emulation, before running Play
 Run each new test by file before implementing its behavior. Confirm that the server starts, the fixture loads, and the test fails at the assertion for the requested behavior.
 
 For Stage motion, use the [Show Modes test](../../web/tests/show-modes.spec.ts) as the example. Reuse a Drawing that the test server accepts, check the upload result, and measure the rendered motion. For a pose change, compare the rendered shape independently of vertical bounce.
+
+After the first change to Stage placement, run `npm --prefix web run test:stage-layout` from the repo root. It builds the app and runs the layout, Show Modes, Four-Leg Rig, Winged Rig, and stick-figure tests together. The stick-figure test runs when the trained pose model is available. Select the WebGL sample area from the Character's current position. Measure the rendered Character during travel, then check that the nameplate and spotlight follow it.
 
 For the stick-figure regression, run `npm --prefix web run test:stick-figure` from the repo root. This command and the focused CI run for `stick-figure-dance.spec.ts` require a trained model. Set `BIRTHDAY_BASH_POSE_MODEL` to use a different model file. See [model preparation](../../scripts/pose/README.md).
 
@@ -50,9 +58,11 @@ When a ticket changes a preview request field or the default action, test both c
 
 ## Browser failures
 
-If a local Stage smoke test times out while Chromium runs tests in parallel, retry the suite with `npm --prefix web run test:e2e -- --workers=2`.
+`make check` and `make e2e` use the dot reporter for the full Chromium and Stage load suites. If Playwright writes an `error-context.md` under `web/test-results/`, read it first. Use the terminal assertion diff for more detail.
 
-For a failure on the Ubuntu runner, open **Actions → CI** on GitHub. Select **Run workflow**, choose the branch, and enter a filename such as `stage-smoke.spec.ts`. If a test fails, download `playwright-failures` from the run. Open its `trace.zip` with `playwright show-trace` and read the matching `error-context.md`.
+If a local Stage smoke test times out while Chromium runs tests in parallel, retry the suite with `npm --prefix web run test:e2e -- --workers=2 --reporter=dot`.
+
+For a failure on the Ubuntu runner, open **Actions → CI** on GitHub. Select **Run workflow**, choose the branch, and enter a filename such as `stage-smoke.spec.ts`. If a test fails, download `playwright-failures` from the run. Read `error-context.md`, then open `trace.zip` with `playwright show-trace` if you need more detail.
 
 ## Persistence tickets
 
