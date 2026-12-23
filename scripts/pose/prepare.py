@@ -204,9 +204,10 @@ def train_and_export(args, dataset):
         degrees=90.0,
     )
     model = YOLO(str(detector.trainer.best), task="pose")
+    # Export raw candidates for the Birthday Bash decoder.
     exported = Path(model.export(
         format="onnx", imgsz=args.image_size, batch=1, opset=17, dynamic=False,
-        simplify=False, nms=False, device="cpu",
+        simplify=False, nms=None, device="cpu",
     ))
     graph = onnx.load(exported)
     if args.min_detection_confidence is not None:
