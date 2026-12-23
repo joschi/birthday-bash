@@ -1,6 +1,6 @@
 # Dynamic Stage layout and travel
 
-Status: ready-for-agent
+Status: resolved
 
 ## What to build
 
@@ -24,12 +24,27 @@ Status: ready-for-agent
 
 ## Acceptance checks
 
-- [ ] The HTTP and WebSocket roster preserves order on departure, replacement,
+- [x] The HTTP and WebSocket roster preserves order on departure, replacement,
   return, and restart. An 11th **Character** goes **Backstage**.
-- [ ] The Host Console shows the count and replaces a **Character** by name.
-- [ ] The Chromium **Stage** centers sparse and full rows, redirects a move,
+- [x] The Host Console shows the count and replaces a **Character** by name.
+- [x] The Chromium **Stage** centers sparse and full rows, redirects a move,
   keeps the spotlight with the **Character**, and snaps to the roster on
   reconnect. A replacement and the outgoing **Character** travel together.
-- [ ] The Show Modes browser test keeps audio and cues running during roster
+- [x] The Show Modes browser test keeps audio and cues running during roster
   changes.
-- [ ] On Apple silicon, inspect a walk, flight, glide, and slide on the Stage.
+- [x] Inspect Chromium captures on the local Apple M1 Pro. Confirm that the
+  Humanoid and Four-Leg Rigs step while they move, the Winged Rigs lift and move
+  their wings or flippers, and the Wobble Rig tilts as it slides.
+
+## Comments
+
+- Implemented in `5a27b36`. Review fixes are in `d15499e`.
+- `make check-fast`, all 17 Chromium tests, the ten-Character load test, and
+  the mobile WebKit test passed. The focused Stage and Host tests passed after
+  the QR code moved to the upper-right corner to keep it clear of Characters.
+- Chromium captures on Apple silicon showed the Humanoid and Four-Leg Rigs
+  stepping as they moved, both Winged Rigs lifting and moving their wings or
+  flippers, and the Wobble Rig tilting as it slid off Stage.
+- After review, Chromium checks passed for a delayed replacement, an entrance
+  that changes sides while its Rig loads, a spotlight handoff after departures,
+  and distinct replacement labels for Characters with the same name.
