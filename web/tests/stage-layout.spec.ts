@@ -49,6 +49,34 @@ test('the Stage centers its rows and moves Characters when the roster changes', 
   expect((await position('One')).x).toBeCloseTo(50);
 
   await page.clock.pauseAt(new Date(Date.now() + 1000));
+  const renderedCenter = async () => {
+    const canvas = page.getByTestId('stage-canvas');
+    await canvas.evaluate((element: HTMLCanvasElement) => {
+      requestAnimationFrame(() => {
+        const gl = element.getContext('webgl2');
+        if (!gl) throw new Error('WebGL2 is unavailable');
+        const width = Math.floor(gl.drawingBufferWidth * 0.6);
+        const height = gl.drawingBufferHeight;
+        const pixels = new Uint8Array(width * height * 4);
+        gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        let left = width;
+        let right = -1;
+        for (let index = 0; index < width * height; index++) {
+          if (pixels[index * 4 + 3] < 240) continue;
+          left = Math.min(left, index % width);
+          right = Math.max(right, index % width);
+        }
+        element.dataset.renderedCenter = String(
+          right < left ? NaN : ((left + right) * 50) / gl.drawingBufferWidth,
+        );
+      });
+    });
+    await page.clock.runFor(32);
+    return Number(await canvas.getAttribute('data-rendered-center'));
+  };
+  const initialCenter = await renderedCenter();
+  expect(Math.abs(initialCenter - 50)).toBeLessThan(3);
+
   const hostAction = async (action: object) => {
     const response = await request.post('/api/host', { data: action });
     expect(response.ok()).toBe(true);
@@ -59,8 +87,11 @@ test('the Stage centers its rows and moves Characters when the roster changes', 
   expect((await position('One')).x).toBeCloseTo(50);
   expect((await position('Two')).x).toBeGreaterThan(100);
   await page.clock.runFor(250);
+  const movingCenter = await renderedCenter();
   const moving = await position('One');
   expect(moving.x).toBeLessThan(50);
+  expect(movingCenter).toBeLessThan(initialCenter - 5);
+  expect(Math.abs(movingCenter - moving.x)).toBeLessThan(3);
   expect((await position('Two')).x).toBeGreaterThan(moving.x);
   const spotlight = page.getByTestId('stage-spotlight');
   const spotlightLeft = () =>
@@ -77,10 +108,35 @@ test('the Stage centers its rows and moves Characters when the roster changes', 
   expect((await position('One')).x).toBeCloseTo(50);
   await expect(label('Two')).toHaveCount(0);
 
-  const names = ['Three', 'Four', 'Five', 'Six', 'Seven', 'Eight'];
-  for (const name of names) await upload(name);
+  for (const name of ['Three', 'Four', 'Five']) {
+    await upload(name);
+    await expect(label(name)).toBeAttached();
+  }
+  const hold = () => {
+    let release: (() => void) | undefined;
+    const ready = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { ready, release: () => release?.() };
+  };
+  const entrance = hold();
+  await page.route(
+    '**/characters/*/rig.json',
+    async (route) => {
+      await entrance.ready;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await upload('Six');
+  await upload('Seven');
+  await upload('Eight');
   await expect(label('Eight')).toBeAttached();
+  entrance.release();
+  await expect(label('Six')).toBeAttached();
+  expect((await position('Six')).x).toBeLessThan(0);
   await page.clock.runFor(1500);
+  const names = ['Three', 'Four', 'Five', 'Six', 'Seven', 'Eight'];
   const [one, ...rest] = await Promise.all(['One', ...names].map(position));
   expect(rest.map(({ y }) => y)).toEqual([
     one.y,
@@ -104,12 +160,9 @@ test('the Stage centers its rows and moves Characters when the roster changes', 
   await page.clock.runFor(1500);
   const place = await position('One');
   const rigPath = `**${replacement.rig_url}`;
-  let releaseRig: (() => void) | undefined;
-  const rigReady = new Promise<void>((resolve) => {
-    releaseRig = resolve;
-  });
+  const replacementRig = hold();
   await page.route(rigPath, async (route) => {
-    await rigReady;
+    await replacementRig.ready;
     await route.continue();
   });
   const fetching = page.waitForRequest(rigPath);
@@ -119,9 +172,9 @@ test('the Stage centers its rows and moves Characters when the roster changes', 
     replace_id: first.id,
   });
   await fetching;
-  await page.clock.runFor(1000);
+  await page.clock.runFor(3500);
   expect(await position('One')).toEqual(place);
-  releaseRig?.();
+  replacementRig.release();
   await expect(label('Twelve')).toBeAttached();
   await page.clock.runFor(250);
   expect((await position('One')).x).toBeLessThan(place.x);

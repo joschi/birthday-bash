@@ -226,6 +226,27 @@ export function mountHost(root: HTMLElement): () => void {
 
     const active = room.characters.filter(({ slot }) => slot !== null);
     const backstage = room.characters.filter(({ slot }) => slot === null);
+    const names = new Map<string, string[]>();
+    for (const { id, name } of active) {
+      const matches = names.get(name);
+      if (matches) matches.push(id);
+      else names.set(name, [id]);
+    }
+    const stageNames = new Map<string, string>();
+    const usedLabels = new Set(names.keys());
+    for (const [name, ids] of names) {
+      let number = 1;
+      for (const id of ids) {
+        let label = name;
+        if (ids.length > 1) {
+          do {
+            label = `${name} (${number++})`;
+          } while (usedLabels.has(label));
+          usedLabels.add(label);
+        }
+        stageNames.set(id, label);
+      }
+    }
     stageCount.textContent = `${active.length} of ${STAGE_CAPACITY} Characters on Stage`;
     backstageCount.textContent = backstage.length
       ? `${backstage.length} waiting`
@@ -233,11 +254,11 @@ export function mountHost(root: HTMLElement): () => void {
     clear.disabled = active.length === 0;
     stageList.replaceChildren(
       ...active.map((character) =>
-        row(character, active, room.spotlight_character_id),
+        row(character, active, room.spotlight_character_id, stageNames),
       ),
     );
     backstageList.replaceChildren(
-      ...backstage.map((character) => row(character, active, null)),
+      ...backstage.map((character) => row(character, active, null, stageNames)),
     );
   }
 
@@ -245,6 +266,7 @@ export function mountHost(root: HTMLElement): () => void {
     character: Character,
     active: Character[],
     spotlightId: string | null,
+    stageNames: ReadonlyMap<string, string>,
   ) {
     const item = document.createElement('li');
     const thumbnail = document.createElement('img');
@@ -252,7 +274,7 @@ export function mountHost(root: HTMLElement): () => void {
     thumbnail.alt = '';
     thumbnail.loading = 'lazy';
     const name = document.createElement('strong');
-    name.textContent = character.name;
+    name.textContent = stageNames.get(character.id) ?? character.name;
     const actions = document.createElement('div');
     actions.className = 'host-actions';
     const id = character.id;
@@ -285,7 +307,7 @@ export function mountHost(root: HTMLElement): () => void {
         label.textContent = 'Replace on Stage';
         replacement.append(new Option('Select a Character', ''));
         for (const other of active)
-          replacement.append(new Option(other.name, other.id));
+          replacement.append(new Option(stageNames.get(other.id), other.id));
         bring.disabled = true;
         replacement.addEventListener('change', () => {
           bring.disabled = !replacement.value;

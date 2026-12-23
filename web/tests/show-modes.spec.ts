@@ -252,10 +252,18 @@ test('the Host directs three Show Modes on a live Stage', async ({
   const spotlight = stage.getByTestId('stage-spotlight');
   const star = (name: string) => stage.getByText(name, { exact: true });
   const spotlightIsOn = async (name: string) => {
-    const left = await star(name).evaluate(
-      (el) => window.getComputedStyle(el).left,
-    );
-    await expect(spotlight).toHaveCSS('left', left);
+    await expect
+      .poll(async () => {
+        const [left, target] = await Promise.all(
+          [spotlight, star(name)].map((item) =>
+            item.evaluate((el: HTMLElement) =>
+              Number.parseFloat(el.style.left),
+            ),
+          ),
+        );
+        return Math.abs(left - target);
+      })
+      .toBeLessThan(0.1);
   };
   await spotlightIsOn('Star 2');
   await expect(stage.getByText('How I wonder what you are')).toBeVisible({
@@ -283,6 +291,23 @@ test('the Host directs three Show Modes on a live Stage', async ({
     timeout: 8500,
   });
   await spotlightIsOn('Dancer');
+  const sendBackstage = (name: string) =>
+    host
+      .getByRole('region', { name: 'Stage', exact: true })
+      .getByRole('listitem')
+      .filter({ has: host.getByText(name, { exact: true }) })
+      .getByRole('button', { name: 'Send Backstage' })
+      .click();
+  await sendBackstage('Star 2');
+  await expect(stage.getByTestId('stage-count')).toHaveText('9/10 on Stage');
+  await sendBackstage('Dancer');
+  await expect(stage.getByTestId('stage-count')).toHaveText('8/10 on Stage');
+  await stage.evaluate(() => {
+    document.documentElement.dataset.frameTime = String(
+      performance.now() + 1000,
+    );
+  });
+  await spotlightIsOn('Star 4');
   await expect(audio).toHaveAttribute('data-audio-starts', '3');
   await expect(audio).toHaveAttribute('data-audio-stops', '2');
   expect((await pose()).width).toBeGreaterThan(0);

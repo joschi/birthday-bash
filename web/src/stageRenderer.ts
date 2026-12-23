@@ -21,7 +21,7 @@ interface StageEntry {
   move?: StageMove;
   lift: number;
   departing: boolean;
-  waitingFor?: { id: string; until: number };
+  waitingFor?: string;
 }
 
 export interface StageRendererHandle {
@@ -146,7 +146,7 @@ export function createStageRenderer(
   };
   const releaseExits = (incomingId: string, now: number) => {
     for (const entry of entries.values()) {
-      if (entry.waitingFor?.id === incomingId) startExit(entry, now);
+      if (entry.waitingFor === incomingId) startExit(entry, now);
     }
   };
 
@@ -220,10 +220,6 @@ export function createStageRenderer(
     updateSpotlight(performance);
     for (const entry of entries.values()) {
       if (!entry.visual) continue;
-      if (entry.waitingFor && now >= entry.waitingFor.until) {
-        startExit(entry, now);
-        if (!entry.move) continue;
-      }
       const sample = entry.move && sampleMove(entry.move, now);
       if (sample?.finished && entry.departing) {
         removeCharacter(entry);
@@ -279,14 +275,14 @@ export function createStageRenderer(
         if (active.has(entry.character.id)) continue;
         if (initial || !entry.visual) {
           removeCharacter(entry);
-        } else if (entry.waitingFor && !active.has(entry.waitingFor.id)) {
+        } else if (entry.waitingFor && !active.has(entry.waitingFor)) {
           startExit(entry, now);
         } else if (!entry.departing) {
           entry.departing = true;
           const replacement = incomingByPosition.get(entry.character.slot);
           if (previousCount === characters.length && replacement) {
             entry.move = undefined;
-            entry.waitingFor = { id: replacement, until: now + 3000 };
+            entry.waitingFor = replacement;
           } else {
             startExit(entry, now);
           }
@@ -294,6 +290,7 @@ export function createStageRenderer(
       }
 
       for (const [index, character] of characters.entries()) {
+        if (cueCharacter?.id === character.id) cueCharacter = character;
         const target = stagePosition(index, characters.length);
         const existing = entries.get(character.id);
         const unchanged =
@@ -329,7 +326,11 @@ export function createStageRenderer(
               return;
             }
             const loadedAt = performance.now();
-            if (!entry.visual && entry.move) entry.move.start = loadedAt;
+            if (!entry.visual && entry.move) {
+              const target = entry.move.to;
+              entry.position = offStage(target);
+              entry.move = startMove(entry.position, target, loadedAt, 0);
+            }
             entry.visual?.dispose();
             entry.visual = visual;
             visual.label.textContent = entry.character.name;

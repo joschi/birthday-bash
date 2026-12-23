@@ -59,7 +59,8 @@ test('a PIN unlocks the Host Console and Stage controls update a separate tab', 
     }[] = [];
     for (let number = 1; number <= 11; number++) {
       const body = new FormData();
-      body.append('name', `Cake ${number}`);
+      const name = ['Cake 1', 'Cake 1', 'Cake 1 (1)'][number - 1];
+      body.append('name', name ?? `Cake ${number}`);
       body.append('drawing', drawing, 'drawing.png');
       const response = await fetch('/api/characters', { method: 'POST', body });
       if (!response.ok) throw new Error(await response.text());
@@ -75,13 +76,18 @@ test('a PIN unlocks the Host Console and Stage controls update a separate tab', 
   await expect(backstage.getByText('Cake 11', { exact: true })).toBeVisible();
   await expect(stage.getByText('Cake 11', { exact: true })).toHaveCount(0);
 
+  await expect(onStage.getByText('Cake 1 (2)', { exact: true })).toBeVisible();
+  await expect(onStage.getByText('Cake 1 (3)', { exact: true })).toBeVisible();
   await backstage
     .getByLabel('Replace on Stage')
-    .selectOption({ label: 'Cake 1' });
+    .selectOption({ label: 'Cake 1 (2)' });
   await backstage.getByRole('button', { name: 'Bring on Stage' }).click();
-  await expect(backstage.getByText('Cake 1', { exact: true })).toBeVisible();
+  await expect(backstage.getByRole('listitem').locator('img')).toHaveAttribute(
+    'src',
+    uploaded[0].texture_url,
+  );
   await expect(stage.getByText('Cake 11', { exact: true })).toBeVisible();
-  await expect(stage.getByText('Cake 1', { exact: true })).toHaveCount(0);
+  await expect(stage.getByText('Cake 1', { exact: true })).toHaveCount(1);
 
   const incoming = onStage.getByRole('listitem').filter({ hasText: 'Cake 11' });
   await incoming
