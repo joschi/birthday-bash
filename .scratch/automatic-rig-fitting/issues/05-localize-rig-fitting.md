@@ -1,6 +1,6 @@
 # Put Rig fitting rules in one module
 
-Status: ready-for-agent
+Status: resolved
 
 ## What to build
 
@@ -18,15 +18,24 @@ Status: ready-for-agent
 
 ## Acceptance checks
 
-- [ ] Fit one Drawing with a confident torso and weak limbs in both modes.
-  Check the selected Rig type and the uncertain joints.
-- [ ] Supply confident joints outside the cutout. Check that they do not
+- [x] Fit one Drawing with confident face and torso keypoints and low limb
+  confidence. The original fit selects a Wobble Rig. The new-Character fit
+  selects a Humanoid Rig, marks the left wrist as uncertain, and leaves
+  the nose unmarked.
+- [x] Supply confident joints outside the cutout. Check that they do not
   produce an automatic Humanoid Rig.
-- [ ] Check that the Four-Leg and Winged presets work for a new Character
+- [x] Check that the Four-Leg and Winged presets work for a new Character
   and are rejected by the original fit.
-- [ ] Move a joint by hand. Check that the Rig uses the new position and
+- [x] Move a joint by hand. Check that the Rig uses the new position and
   the preview no longer marks the joint as uncertain.
-- [ ] Run the existing request checks for direct uploads, omitted settings,
+- [x] Run the existing request checks for direct uploads, omitted settings,
   replacement publication, and saved Rig compatibility.
 
 ## Comments
+
+- Commit `c0a912b` puts fit mode, preset eligibility, both pose checks,
+  and joint placement in the Rig fitting module.
+- `make check-fast` passed, including four direct tests and 24 server tests.
+  All 21 Chromium tests, the ten-Character load test, and mobile WebKit passed.
+- All three server tests that use the installed ONNX model passed in separate
+  processes. ONNX Runtime allows only one environment per process.
