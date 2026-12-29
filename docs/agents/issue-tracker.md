@@ -31,15 +31,17 @@ After you commit a change to the Makefile or CI build steps, run `scripts/check-
 
 ## Browser tests
 
-Before the first local Playwright run, run `npm --prefix web run check:browsers` with permission to launch browsers. If a browser is missing, run `npm --prefix web run install:browsers`.
+Run `npm --prefix web run test:stage-travel` for direct tests of Stage travel. These tests need only the installed web dependencies.
 
-Finish local builds, including Linux builds under emulation, before running Playwright.
+Before the first local browser test, run `npm --prefix web run check:browsers` with permission to launch browsers. If a browser is missing, run `npm --prefix web run install:browsers`.
+
+Finish local builds, including Linux builds under emulation, before running browser tests.
 
 Run each new test by file before implementing its behavior. Confirm that the server starts, the fixture loads, and the test fails at the assertion for the requested behavior.
 
 For Stage motion, use the [Show Modes test](../../web/tests/show-modes.spec.ts) as the example. Reuse a Drawing that the test server accepts, check the upload result, and measure the rendered motion. For a pose change, compare the rendered shape independently of vertical bounce.
 
-After the first change to Stage placement, run `npm --prefix web run test:stage-layout` from the repo root. It builds the app and runs the layout, Show Modes, Four-Leg Rig, Winged Rig, and stick-figure tests together. The stick-figure test runs when the trained pose model is available. Select the WebGL sample area from the Character's current position. Measure the rendered Character during travel, then check that the nameplate and spotlight follow it.
+After the first change to Stage placement, run `npm --prefix web run test:stage-layout` from the repo root. It builds the app and uses two workers to run the layout, Show Modes, Four-Leg Rig, Winged Rig, and stick-figure tests. The stick-figure test runs when the trained pose model is available. Select the WebGL sample area from the Character's current position. Measure the rendered Character during travel, then check that the nameplate and spotlight follow it.
 
 For the stick-figure regression, run `npm --prefix web run test:stick-figure` from the repo root. This command and the focused CI run for `stick-figure-dance.spec.ts` require a trained model. Set `BIRTHDAY_BASH_POSE_MODEL` to use a different model file. See [model preparation](../../scripts/pose/README.md).
 
