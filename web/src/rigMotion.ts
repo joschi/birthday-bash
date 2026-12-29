@@ -22,16 +22,16 @@ export function createRigMotion(
   rigType: Character['rig_type'],
   rig: Pick<Rig, 'bones' | 'narrow_torso'>,
   height: number,
-  born: number,
+  createdAtMs: number,
 ) {
   const pose = createRestPose(rig.bones);
   const turns: Turns = new Array(rig.bones.length);
   const travelTurns = turns.slice();
-  const narrowTorso = rig.narrow_torso
-    ? createNarrowTorsoMotion(rig.bones)
-    : undefined;
   const joint = (name: string) =>
     rig.bones.findIndex((bone) => bone.name === name);
+  const narrowTorso = rig.narrow_torso
+    ? createNarrowTorsoMotion(joint)
+    : undefined;
   const steppingJoints =
     rigType === 'four_leg'
       ? [1, 2, 3, 4].map((leg) => ({
@@ -68,20 +68,21 @@ export function createRigMotion(
 
   const frame: RigMotionFrame = { pose, lift: 0 };
   const shape = { tilt: 0, scaleX: 1, scaleY: 1 };
+  // Each call overwrites the result.
   return function sample(
-    now: number,
+    nowMs: number,
     slot: number,
     motion: Partial<Record<MotionName, BvhMotion>>,
     performance: PerformanceFrame | null,
     travel?: TravelPose,
   ): Readonly<RigMotionFrame> {
-    const elapsed = Math.max(0, (now - born) / 1000);
+    const elapsed = Math.max(0, (nowMs - createdAtMs) / 1000);
     const phase = performance
       ? performance.beat * Math.PI * 2
-      : now / 420 + slot * 1.7;
+      : nowMs / 420 + slot * 1.7;
     const strength = travel?.strength ?? 0;
     const direction = travel?.direction ?? 1;
-    const stepPhase = now * 0.017;
+    const stepPhase = nowMs * 0.017;
     const beatBounce = performance
       ? 0.08 * (1 + Math.cos(phase)) + 0.12 * performance.amplitude
       : 0;
@@ -160,8 +161,7 @@ export function createRigMotion(
   };
 }
 
-function createNarrowTorsoMotion(bones: readonly RigBone[]) {
-  const index = (name: string) => bones.findIndex((bone) => bone.name === name);
+function createNarrowTorsoMotion(index: (name: string) => number) {
   const leftShoulder = index('left_shoulder');
   const rightShoulder = index('right_shoulder');
   const rightHip = index('right_hip');
