@@ -1,4 +1,4 @@
-# Deepen Stage travel
+# Move Character movement rules into the Stage travel module
 
 Status: ready-for-agent
 
@@ -12,9 +12,9 @@ Status: ready-for-agent
 
 ## Acceptance checks
 
-- [ ] At the Stage travel interface, hold a replacement Rig and check that the
-  outgoing Character holds its position. Report that the Rig is ready and
-  check that both Characters start to move together.
+- [ ] At the Stage travel interface, delay the replacement Rig load. Check that
+  the outgoing Character stays in place. Report a successful load and check
+  that both Characters start to move on the next frame.
 - [ ] At the same interface, report that a replacement Rig failed to load and
   check that the outgoing Character leaves.
 - [ ] Change the roster during travel and check that the new move starts at the

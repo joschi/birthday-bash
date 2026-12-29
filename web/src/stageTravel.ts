@@ -2,10 +2,10 @@ import { MathUtils } from 'three';
 import type { Character } from './types';
 
 interface StagePosition {
-  x: number;
-  y: number;
-  depth: number;
-  cellWidth: number;
+  readonly x: number;
+  readonly y: number;
+  readonly depth: number;
+  readonly cellWidth: number;
 }
 
 function stagePosition(index: number, count: number): StagePosition {
@@ -36,8 +36,8 @@ interface StageMove {
 }
 
 export interface TravelPose {
-  strength: number;
-  direction: number;
+  readonly strength: number;
+  readonly direction: number;
 }
 
 function startMove(
@@ -118,7 +118,12 @@ export function createStageTravel() {
   }
 
   return {
-    setRoster(roster: readonly Character[], now: number, initial: boolean) {
+    setRoster(
+      roster: readonly Character[],
+      now: number,
+      mode: 'snapshot' | 'update',
+    ) {
+      const initial = mode === 'snapshot';
       const characters = roster
         .filter(({ slot }) => slot !== null)
         .sort((a, b) => (a.slot ?? 0) - (b.slot ?? 0));
@@ -171,10 +176,10 @@ export function createStageTravel() {
       }
       return characters;
     },
-    reportRig(id: string, ready: boolean, now: number) {
+    reportRig(id: string, result: 'loaded' | 'failed', now: number) {
       const entry = entries.get(id);
       if (!entry) return;
-      if (ready) {
+      if (result === 'loaded') {
         if (!entry.ready && entry.move) {
           const target = entry.move.to;
           entry.position = offStage(target);

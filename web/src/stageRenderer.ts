@@ -99,7 +99,7 @@ export function createStageRenderer(
     entry.visual?.dispose();
     entries.delete(entry.character.id);
   };
-  const removeFinishedCharacters = () => {
+  const removeAbsentVisuals = () => {
     for (const [id, entry] of entries) {
       if (!travel.placement(id)) removeCharacter(entry);
     }
@@ -207,9 +207,9 @@ export function createStageRenderer(
       const characters = travel.setRoster(
         room.characters,
         performance.now(),
-        initial,
+        initial ? 'snapshot' : 'update',
       );
-      removeFinishedCharacters();
+      removeAbsentVisuals();
       hostSpotlight = room.spotlight_character_id;
       showNameplates = room.show_nameplates;
 
@@ -253,8 +253,8 @@ export function createStageRenderer(
               visual.dispose();
               return;
             }
-            travel.reportRig(character.id, true, performance.now());
-            removeFinishedCharacters();
+            travel.reportRig(character.id, 'loaded', performance.now());
+            removeAbsentVisuals();
             entry.visual?.dispose();
             entry.visual = visual;
             visual.label.textContent = entry.character.name;
@@ -266,8 +266,8 @@ export function createStageRenderer(
           .catch((error) => {
             if (!controller.signal.aborted) {
               entry.failed = true;
-              travel.reportRig(character.id, false, performance.now());
-              removeFinishedCharacters();
+              travel.reportRig(character.id, 'failed', performance.now());
+              removeAbsentVisuals();
               if (travel.placement(character.id)?.departing === false)
                 console.error('Could not show Character on Stage', error);
             }
