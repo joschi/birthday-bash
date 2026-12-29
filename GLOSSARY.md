@@ -15,6 +15,9 @@ _Avoid_: Model, puppet, sprite
 **Rig fitting**:
 The selection of a **Rig** type and the placement of its joints to match a **Drawing**.
 
+**Rig motion**:
+Changes to a **Character**’s pose, shape, or lift while it waits, performs, or travels on **Stage**.
+
 **Humanoid Rig**:
 A 17-joint skeletal **Rig** mapped to human-like anatomy (head, torso, arms, legs) for full motion retargeting.
 _Avoid_: Human skeleton, full rig
