@@ -1,6 +1,6 @@
 # Put Rig motion in one module
 
-Status: ready-for-agent
+Status: resolved
 
 ## What to build
 
@@ -17,17 +17,26 @@ Status: ready-for-agent
 
 ## Acceptance checks
 
-- [ ] At the Rig motion interface, start a Humanoid Rig in a Show Mode.
+- [x] At the Rig motion interface, start a Humanoid Rig in a Show Mode.
   Increase travel strength, then clear it. Check that the pose blends
   into walking and returns to the Show Mode pose.
-- [ ] Supply idle and wave clips while the Show Mode clip is unavailable.
+- [x] Supply idle and wave clips while the Show Mode clip is unavailable.
   Check that the Humanoid Rig uses the available clips.
-- [ ] Check that a Four-Leg Rig steps in diagonal pairs and reverses the
+- [x] Check that a Four-Leg Rig steps in diagonal pairs and reverses the
   step when travel changes direction.
-- [ ] Check that a Winged Rig moves its wings and gains lift during travel.
-- [ ] Check that a Wobble Rig tilts in the travel direction, stretches
+- [x] Check that a Winged Rig moves its wings and gains lift during travel.
+- [x] Check that a Wobble Rig tilts in the travel direction, stretches
   during playback, and returns to an upright pose when travel ends.
-- [ ] Run the existing browser tests for rendered motion and the
+- [x] Run the existing browser tests for rendered motion and the
   ten-Character load test.
 
 ## Comments
+
+- Commit `c04d93d` puts motion for all four Rig types in one sampler per
+  Character. Commit `c039a20` shares the joint lookup and names the frame
+  time units.
+- `make check-fast` passed. All 26 Chromium tests passed with two workers,
+  including five direct Rig motion tests. The ten-Character load and mobile
+  WebKit tests passed.
+- After review, all 11 direct motion, BVH, deformer, and stick-figure tests
+  passed.
