@@ -11,8 +11,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use tokio::sync::OwnedSemaphorePermit;
 
-use crate::drawing::{self, PreviewOptions, ProcessedDrawing};
+use crate::drawing;
 use crate::rig::RigKind;
+use crate::rig::fitting::{self, FitMode, FitSettings, ProcessedDrawing};
 use crate::{AppState, commit_room_change};
 
 const RETRY: &str =
@@ -95,11 +96,11 @@ pub(super) async fn upload(
         let _permit = permit;
         let unreadable = (StatusCode::UNPROCESSABLE_ENTITY, RETRY);
         let (drawing, format) = drawing::normalize(&bytes).ok_or(unreadable)?;
-        let cutout = drawing::process(
+        let cutout = fitting::fit(
             drawing,
             state.pose_detector.as_ref(),
-            &PreviewOptions::default(),
-            false,
+            &FitSettings::default(),
+            FitMode::Original,
         )
         .ok_or(unreadable)?;
         let drawing_file = drawing_file(format);

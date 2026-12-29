@@ -12,6 +12,9 @@ _Avoid_: Sketch, scan, photo, image
 The extracted RGBA cutout texture, 2D triangular mesh, and articulated skeleton derived from a **Drawing**.
 _Avoid_: Model, puppet, sprite
 
+**Rig fitting**:
+The selection of a **Rig** type and the placement of its joints to match a **Drawing**.
+
 **Humanoid Rig**:
 A 17-joint skeletal **Rig** mapped to human-like anatomy (head, torso, arms, legs) for full motion retargeting.
 _Avoid_: Human skeleton, full rig

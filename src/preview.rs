@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -14,7 +15,8 @@ use crate::character::{
     self, DRAWING_JPEG, DRAWING_PNG, EditTarget, Publication, RIG_FILE, SavedCharacter,
     TEXTURE_FILE, UploadError, drawing_permit, drawing_request, internal_error, random_id,
 };
-use crate::drawing::{self, PreviewOptions};
+use crate::drawing;
+use crate::rig::fitting::{self, FitMode, FitSettings, ProcessedDrawing};
 use crate::rig::{Bone, RigKind};
 
 const MISSING: UploadError = (
@@ -49,6 +51,24 @@ pub(super) struct UploadOptions {
     update_character: Option<bool>,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(super) struct PreviewOptions {
+    rotation_steps: u8,
+    threshold_offset: i16,
+    rig_type: Option<RigKind>,
+    update_character: Option<bool>,
+    nudged_joints: HashMap<String, [f64; 2]>,
+}
+
+fn fit_mode(update_character: Option<bool>) -> FitMode {
+    if update_character == Some(false) {
+        FitMode::NewCharacter
+    } else {
+        FitMode::Original
+    }
+}
+
 pub(super) async fn upload(
     State(state): State<AppState>,
     Query(options): Query<UploadOptions>,
@@ -62,11 +82,11 @@ pub(super) async fn upload(
         let (drawing, format) = drawing::normalize(&bytes).ok_or(RETRY)?;
         let id = random_id();
         let directory = state.config.data_dir.join("previews").join(&id);
-        let cutout = drawing::process(
+        let cutout = fitting::fit(
             drawing.clone(),
             state.pose_detector.as_ref(),
-            &PreviewOptions::default(),
-            options.update_character == Some(false),
+            &FitSettings::default(),
+            fit_mode(options.update_character),
         )
         .ok_or(RETRY)?;
         fs::create_dir(&directory).map_err(internal_error)?;
@@ -94,16 +114,22 @@ pub(super) async fn reprocess(
     Json(options): Json<PreviewOptions>,
 ) -> Result<Json<Preview>, UploadError> {
     validate_id(&id)?;
+    let mode = fit_mode(options.update_character);
     if options.rotation_steps > 3
         || !(-30..=30).contains(&options.threshold_offset)
         || options.nudged_joints.len() > 17
-        || (options.update_character != Some(false)
-            && options.rig_type.is_some_and(RigKind::is_animal))
+        || options.rig_type.is_some_and(|kind| !mode.allows(kind))
     {
         return Err((StatusCode::BAD_REQUEST, "Check the preview settings."));
     }
     let _request = drawing_request(&state)?;
     let permit = drawing_permit(&state).await?;
+    let settings = FitSettings {
+        rotation_steps: options.rotation_steps,
+        threshold_offset: options.threshold_offset,
+        rig_type: options.rig_type,
+        nudged_joints: options.nudged_joints,
+    };
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let draft = state.config.data_dir.join("previews").join(&id);
@@ -112,13 +138,8 @@ pub(super) async fn reprocess(
             .decode()
             .map_err(internal_error)?
             .into_rgba8();
-        let cutout = drawing::process(
-            drawing,
-            state.pose_detector.as_ref(),
-            &options,
-            options.update_character == Some(false),
-        )
-        .ok_or(RETRY)?;
+        let cutout =
+            fitting::fit(drawing, state.pose_detector.as_ref(), &settings, mode).ok_or(RETRY)?;
         write_preview(&draft, id, cutout, options.update_character).map(Json)
     })
     .await
@@ -145,7 +166,7 @@ pub(super) async fn texture(
 fn write_preview(
     draft: &Path,
     id: String,
-    cutout: drawing::ProcessedDrawing,
+    cutout: ProcessedDrawing,
     update_character: Option<bool>,
 ) -> Result<Preview, UploadError> {
     let revision = random_id();
@@ -203,10 +224,11 @@ pub(super) async fn commit(
             fs::File::open(revision.join("revision.json")).map_err(preview_io_error)?,
         )
         .map_err(internal_error)?;
-        if (commit.target.is_some() && metadata.rig_type.is_animal())
+        let updating = commit.target.is_some();
+        if !fit_mode(Some(updating)).allows(metadata.rig_type)
             || metadata
                 .update_character
-                .is_some_and(|update| update != commit.target.is_some())
+                .is_some_and(|update| update != updating)
         {
             return Err((
                 StatusCode::BAD_REQUEST,

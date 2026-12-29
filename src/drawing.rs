@@ -1,4 +1,4 @@
-use std::{collections::HashMap, io::Cursor};
+use std::io::Cursor;
 
 use fast_image_resize::{PixelType, Resizer, images::Image};
 use image::imageops::{self, FilterType};
@@ -8,74 +8,23 @@ use image::{
 use imageproc::distance_transform::Norm;
 use imageproc::morphology::{Mask, close, grayscale_close, grayscale_erode};
 use imageproc::region_labelling::{Connectivity, connected_components};
-use serde::Deserialize;
-
-use crate::PoseDetector;
-use crate::rig::{Rig, RigKind};
 
 const MAX_SIDE: u32 = 1600;
 const PAPER: Luma<u8> = Luma([0]);
 const INK: Luma<u8> = Luma([255]);
 
-pub(super) struct ProcessedDrawing {
-    pub texture: RgbaImage,
-    pub rig: Rig,
-    pub origin: [u32; 2],
-    pub drawing_size: [u32; 2],
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-pub(super) struct PreviewOptions {
-    pub rotation_steps: u8,
-    pub threshold_offset: i16,
-    pub rig_type: Option<RigKind>,
-    pub update_character: Option<bool>,
-    pub nudged_joints: HashMap<String, [f64; 2]>,
-}
-
-pub(super) fn process(
-    drawing: RgbaImage,
-    detector: &dyn PoseDetector,
-    options: &PreviewOptions,
-    improved_fit: bool,
-) -> Option<ProcessedDrawing> {
-    let drawing = match options.rotation_steps {
-        1 => imageops::rotate90(&drawing),
-        2 => imageops::rotate180(&drawing),
-        3 => imageops::rotate270(&drawing),
-        _ => drawing,
-    };
-    let pose = match detector.detect(&DynamicImage::ImageRgba8(drawing.clone()).into_rgb8()) {
-        Ok(pose) => pose.filter(|pose| {
-            pose.is_confident() || (improved_fit && pose.has_confident_torso(|_| true))
-        }),
-        Err(error) => {
-            tracing::warn!(%error, "Could not detect a pose for the Drawing");
-            None
-        }
-    };
+pub(super) fn cutout(
+    drawing: &RgbaImage,
+    threshold_offset: i16,
+    pose_found: bool,
+) -> Option<(RgbaImage, [u32; 2])> {
     let gray = DynamicImage::ImageRgba8(drawing.clone()).into_luma8();
-    let contrast = |base: i16| (base + options.threshold_offset).clamp(20, 95) as u16;
-    let mask = pose
-        .as_ref()
-        .and_then(|_| dominant_figure(&threshold(&gray, contrast(78), 3)))
+    let contrast = |base: i16| (base + threshold_offset).clamp(20, 95) as u16;
+    let mask = pose_found
+        .then(|| dominant_figure(&threshold(&gray, contrast(78), 3)))
+        .flatten()
         .or_else(|| dominant_figure(&threshold(&gray, contrast(50), 1)))?;
-    let (texture, origin) = extract_texture(&drawing, &mask);
-    let rig = Rig::from_texture(
-        &texture,
-        origin,
-        pose.as_ref(),
-        options.rig_type,
-        &options.nudged_joints,
-        improved_fit,
-    )?;
-    Some(ProcessedDrawing {
-        texture,
-        rig,
-        origin,
-        drawing_size: [drawing.width(), drawing.height()],
-    })
+    Some(extract_texture(drawing, &mask))
 }
 
 pub(super) fn normalize(bytes: &[u8]) -> Option<(RgbaImage, ImageFormat)> {

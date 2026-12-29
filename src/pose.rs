@@ -51,7 +51,7 @@ pub struct PoseDetection {
 
 impl PoseDetection {
     pub(super) fn is_confident(&self) -> bool {
-        self.is_valid() && self.has_confident_keypoints_in(|_| true)
+        self.has_confident_keypoints_in(|_| true)
     }
 
     fn is_valid(&self) -> bool {
@@ -80,6 +80,9 @@ impl PoseDetection {
     pub(super) fn has_confident_keypoints_in(&self, includes: impl Fn(&Keypoint) -> bool) -> bool {
         use Joint::*;
 
+        if !self.is_valid() {
+            return false;
+        }
         let visible = self
             .keypoints
             .map(|point| point.is_confident() && includes(&point));
