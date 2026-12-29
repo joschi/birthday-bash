@@ -7,11 +7,15 @@ check: check-fast
 
 check-fast: lint test
 
+# ONNX Runtime allows one environment per process.
 check-pose:
 	@model="$${BIRTHDAY_BASH_POSE_MODEL-assets/drawn_humanoid_pose.onnx}"; \
 		test -r "$$model" || { printf 'Cannot read pose model at %s. See scripts/pose/README.md.\n' "$$model" >&2; exit 1; }
 	npm --prefix web run build
-	cargo test --release --test ort_pose_detector --test server_skeleton -- --ignored --nocapture
+	cargo test --release --test ort_pose_detector detects_golden_drawings_in_under_50_ms -- --ignored --exact --nocapture
+	cargo test --release --test server_skeleton real_model_fits_the_torso_and_limbs_in_new_previews -- --ignored --exact --nocapture
+	cargo test --release --test server_skeleton real_model_selects_the_rig_for_uploaded_drawings -- --ignored --exact --nocapture
+	cargo test --release --test server_skeleton real_model_handles_ten_concurrent_previews -- --ignored --exact --nocapture
 
 build-web:
 	npm --prefix web run build
