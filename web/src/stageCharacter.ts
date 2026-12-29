@@ -12,7 +12,7 @@ import {
   type Rig,
 } from './characterDeformer';
 import type { PerformanceFrame } from './performanceTrack';
-import type { TravelPose } from './stageLayout';
+import type { TravelPose } from './stageTravel';
 import type { Character } from './types';
 import { animateWinged } from './wingedMotion';
 

@@ -34,6 +34,9 @@ _Avoid_: Player avatar, actor, performer
 The live performance area for up to 10 **Characters**, displayed full-screen and cast to the TV.
 _Avoid_: Scene, canvas, screen, TV view
 
+**Stage travel**:
+The visible movement of a **Character** onto, off, or between positions on **Stage**.
+
 **Backstage**:
 The roster of saved **Characters** that are off **Stage**.
 _Avoid_: Gallery, bench, queue, reserve
