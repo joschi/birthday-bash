@@ -40,6 +40,9 @@ _Avoid_: Player avatar, actor, performer
 The live performance area for up to 10 **Characters**, displayed full-screen and cast to the TV.
 _Avoid_: Scene, canvas, screen, TV view
 
+**Stage roster**:
+The ordered list of **Characters** assigned to the **Stage**.
+
 **Stage travel**:
 The visible movement of a **Character** onto, off, or between positions on **Stage**.
 
