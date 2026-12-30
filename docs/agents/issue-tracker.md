@@ -31,8 +31,9 @@ After you commit a change to the Makefile or CI build steps, run `scripts/check-
 
 ## Browser tests
 
-Run `npm --prefix web run test:stage-travel` for direct tests of Stage travel and
-`npm --prefix web run test:rig-motion` for direct tests of Rig motion. These tests
+Run `npm --prefix web run test:stage-travel` for direct tests of Stage travel,
+`npm --prefix web run test:spotlight-selection` for Spotlight selection, and
+`npm --prefix web run test:rig-motion` for Rig motion. These tests
 need only the installed web dependencies.
 
 Before the first local browser test, run `npm --prefix web run check:browsers` with permission to launch browsers. If a browser is missing, run `npm --prefix web run install:browsers`.

@@ -46,6 +46,12 @@ The ordered list of **Characters** assigned to the **Stage**.
 **Stage travel**:
 The visible movement of a **Character** onto, off, or between positions on **Stage**.
 
+**Spotlight**:
+A visual emphasis on one **Character** on **Stage**.
+
+**Spotlight selection**:
+The choice of which **Character** receives the **Spotlight**. The **Host** selection takes priority over the automatic choice of the current **Show Mode**.
+
 **Backstage**:
 The roster of saved **Characters** that are off **Stage**.
 _Avoid_: Gallery, bench, queue, reserve

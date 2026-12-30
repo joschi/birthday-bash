@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { type BvhMotion, loadBvhMotion, type MotionName } from './bvhMotion';
 import { type PerformanceFrame, performanceTracks } from './performanceTrack';
+import { createSpotlightSelection } from './spotlightSelection';
 import { loadStageCharacter, type StageCharacter } from './stageCharacter';
 import { createStageTravel } from './stageTravel';
 import type { Character, RoomState } from './types';
@@ -53,10 +54,8 @@ export function createStageRenderer(
   const motion: Partial<Record<MotionName, BvhMotion>> = {};
   const requested = new Set<MotionName>();
   let showNameplates = true;
-  let hostSpotlight: string | null = null;
+  const spotlightSelection = createSpotlightSelection();
   let spotlightId: string | null = null;
-  let previousFrame: PerformanceFrame | null = null;
-  let cueCharacter: Character | undefined;
 
   const requestMotion = (name: MotionName) => {
     if (requested.has(name)) return;
@@ -121,51 +120,7 @@ export function createStageRenderer(
   window.addEventListener('resize', resize);
 
   const updateSpotlight = (frame: PerformanceFrame | null) => {
-    const turn = frame?.cue?.turn;
-    const previousTurn =
-      frame?.track === previousFrame?.track
-        ? previousFrame?.cue?.turn
-        : undefined;
-    if (turn === undefined) {
-      cueCharacter = undefined;
-    } else if (
-      turn !== previousTurn ||
-      !cueCharacter ||
-      travel.placement(cueCharacter.id)?.departing !== false
-    ) {
-      const occupied = [...entries.values()]
-        .filter(({ character }) => {
-          const placement = travel.placement(character.id);
-          return placement?.ready && !placement.departing;
-        })
-        .map(({ character }) => character)
-        .sort((a, b) => (a.slot ?? 0) - (b.slot ?? 0));
-      const previous = cueCharacter && travel.placement(cueCharacter.id);
-      const previousOnStage = previous && !previous.departing;
-      const lastSlot =
-        cueCharacter &&
-        (previousOnStage
-          ? entries.get(cueCharacter.id)?.character.slot
-          : cueCharacter.slot);
-      let index = turn;
-      if (
-        previousTurn !== undefined &&
-        turn >= previousTurn &&
-        lastSlot != null
-      ) {
-        const successor = occupied.findIndex(
-          ({ slot }) =>
-            slot !== null &&
-            (previousOnStage ? slot > lastSlot : slot >= lastSlot),
-        );
-        index = Math.max(0, successor) + Math.max(0, turn - previousTurn - 1);
-      }
-      cueCharacter = occupied.length
-        ? occupied[index % occupied.length]
-        : undefined;
-    }
-    previousFrame = frame;
-    const next = hostSpotlight ?? cueCharacter?.id ?? null;
+    const next = spotlightSelection.select(frame, travel);
     if (next === spotlightId) return;
     spotlightId = next;
     spotlight.hidden = true;
@@ -210,7 +165,7 @@ export function createStageRenderer(
         initial ? 'snapshot' : 'update',
       );
       removeAbsentVisuals();
-      hostSpotlight = room.spotlight_character_id;
+      spotlightSelection.setRoster(characters, room.spotlight_character_id);
       showNameplates = room.show_nameplates;
 
       if (characters.some(({ rig_type }) => rig_type === 'humanoid')) {
@@ -224,7 +179,6 @@ export function createStageRenderer(
         if (visual) visual.label.hidden = !showNameplates;
       }
       for (const character of characters) {
-        if (cueCharacter?.id === character.id) cueCharacter = character;
         const existing = entries.get(character.id);
         const unchanged =
           existing?.character.rig_url === character.rig_url &&

@@ -15,6 +15,7 @@
     "pretest:e2e": "npm run build && cargo build --manifest-path ../Cargo.toml --bin birthday-bash",
     "test:e2e": "playwright test --project=chromium",
     "test:stage-travel": "playwright test --project=chromium stage-travel.spec.ts",
+    "test:spotlight-selection": "playwright test --project=chromium spotlight-selection.spec.ts",
     "test:rig-motion": "playwright test --project=chromium rig-motion.spec.ts",
     "test:stage-layout": "npm run test:e2e -- --workers=2 stage-layout.spec.ts show-modes.spec.ts four-leg-rig.spec.ts winged-rig.spec.ts stick-figure-dance.spec.ts",
     "test:stick-figure": "node scripts/check-stick-figure.mjs",
