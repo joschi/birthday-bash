@@ -14,7 +14,7 @@ use tokio::sync::OwnedSemaphorePermit;
 use crate::drawing;
 use crate::rig::RigKind;
 use crate::rig::fitting::{self, FitMode, FitSettings, ProcessedDrawing};
-use crate::{AppState, commit_room_change};
+use crate::{AppState, commit_room_change, stage_roster};
 
 const RETRY: &str =
     "Try again. Put the Drawing on light paper, use dark lines, and take a clear picture.";
@@ -291,12 +291,7 @@ fn register(
         let mut saved = serde_json::from_str::<Option<SavedCharacter>>(&saved)
             .map_err(internal_error)?
             .ok_or(UNAVAILABLE)?;
-        saved.character.slot = tx
-            .query_row(
-                "SELECT slot FROM characters WHERE id = ?1",
-                [&saved.character.id],
-                |row| row.get(0),
-            )
+        saved.character.slot = stage_roster::position(&tx, &saved.character.id)
             .optional()
             .map_err(internal_error)?
             .ok_or(UNAVAILABLE)?;
@@ -320,7 +315,7 @@ fn register(
         .map_err(internal_error)?;
         (target.id, slot, target.edit_key)
     } else {
-        let slot = next_stage_position(&tx).map_err(internal_error)?;
+        let slot = stage_roster::next_position(&tx).map_err(internal_error)?;
         let edit_key = random_id();
         tx.execute(
             "INSERT INTO characters (id, name, rig_type, drawing_file, slot, edit_key)
@@ -347,27 +342,6 @@ fn register(
     }
     commit_room_change(state, tx).map_err(internal_error)?;
     Ok(Registration::Published(saved))
-}
-
-pub(super) fn next_stage_position(conn: &Connection) -> Result<Option<u8>> {
-    let count = compact_stage_order(conn)?;
-    Ok((count < 10).then_some(count))
-}
-
-pub(super) fn compact_stage_order(conn: &Connection) -> Result<u8> {
-    let positions = conn
-        .prepare("SELECT slot FROM characters WHERE slot IS NOT NULL ORDER BY slot")?
-        .query_map([], |row| row.get::<_, u8>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    for (index, &old) in (0u8..).zip(&positions) {
-        if index != old {
-            conn.execute(
-                "UPDATE characters SET slot = ?1 WHERE slot = ?2",
-                params![index, old],
-            )?;
-        }
-    }
-    Ok(positions.len() as u8)
 }
 
 pub(super) fn init_assets(conn: &mut Connection) -> Result<()> {

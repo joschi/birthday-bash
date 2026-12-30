@@ -7,11 +7,12 @@ use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::params;
 use serde::Deserialize;
 
 use crate::{
-    AppState, RoomState, ShowMode, Track, character, commit_room_change, read_room_state, unix_ms,
+    AppState, RoomState, ShowMode, Track, character, commit_room_change, read_room_state,
+    stage_roster, unix_ms,
 };
 
 pub(super) struct Sessions {
@@ -177,49 +178,23 @@ fn apply_action(state: &AppState, action: Action) -> Result<StatusCode, HostErro
     let mut deleted_id = None;
     match action {
         Action::BringOnStage { id, replace_id } => {
-            if slot(&tx, &id)?.is_some() {
-                if let Some(replace_id) = replace_id
-                    && slot(&tx, &replace_id)?.is_some()
-                {
-                    return Err(STAGE_CHANGED);
-                }
+            let result = stage_roster::bring_on_stage(&tx, &id, replace_id.as_deref())
+                .map_err(roster_error)?;
+            if matches!(result, stage_roster::BringResult::AlreadyOnStage) {
                 return Ok(StatusCode::OK);
             }
-            let target = if let Some(replace_id) = replace_id {
-                let target = slot(&tx, &replace_id)?.ok_or(STAGE_CHANGED)?;
-                set_slot(&tx, &replace_id, None)?;
-                target
-            } else {
-                character::next_stage_position(&tx)
-                    .map_err(internal_error)?
-                    .ok_or((
-                        StatusCode::CONFLICT,
-                        "The Stage is full. Select a Character to send Backstage.",
-                    ))?
-            };
-            set_slot(&tx, &id, Some(target))?;
         }
         Action::SendBackstage { id } => {
-            set_slot(&tx, &id, None)?;
-            character::compact_stage_order(&tx).map_err(internal_error)?;
+            stage_roster::send_backstage(&tx, &id).map_err(roster_error)?;
         }
         Action::Spotlight { id } => {
-            if let Some(id) = &id
-                && slot(&tx, id)?.is_none()
-            {
-                return Err(STAGE_CHANGED);
-            }
-            tx.execute(
-                "UPDATE room_state SET spotlight_character_id = ?1 WHERE id = 1",
-                [id],
-            )
-            .map_err(internal_error)?;
+            stage_roster::set_spotlight(&tx, id.as_deref()).map_err(roster_error)?;
         }
         Action::Delete { id } => {
             if !character::delete_record(&tx, &id).map_err(internal_error)? {
                 return Err(MISSING);
             }
-            character::compact_stage_order(&tx).map_err(internal_error)?;
+            stage_roster::compact_positions(&tx).map_err(internal_error)?;
             deleted_id = Some(id);
         }
         Action::Overlays {
@@ -305,21 +280,10 @@ fn apply_action(state: &AppState, action: Action) -> Result<StatusCode, HostErro
             .map_err(internal_error)?;
         }
         Action::ClearStage => {
-            tx.execute(
-                "UPDATE characters SET slot = NULL WHERE slot IS NOT NULL",
-                [],
-            )
-            .map_err(internal_error)?;
+            stage_roster::clear_stage(&tx).map_err(internal_error)?;
         }
     }
-    tx.execute(
-        "UPDATE room_state SET spotlight_character_id = NULL
-         WHERE spotlight_character_id IS NOT NULL AND NOT EXISTS (
-             SELECT 1 FROM characters WHERE id = spotlight_character_id AND slot IS NOT NULL
-         )",
-        [],
-    )
-    .map_err(internal_error)?;
+    stage_roster::clear_invalid_spotlight(&tx).map_err(internal_error)?;
     commit_room_change(state, tx).map_err(internal_error)?;
     if let Some(id) = deleted_id {
         character::purge_deleted_assets(
@@ -332,26 +296,16 @@ fn apply_action(state: &AppState, action: Action) -> Result<StatusCode, HostErro
     Ok(StatusCode::OK)
 }
 
-fn slot(conn: &Connection, id: &str) -> Result<Option<u8>, HostError> {
-    conn.query_row("SELECT slot FROM characters WHERE id = ?1", [id], |row| {
-        row.get(0)
-    })
-    .optional()
-    .map_err(internal_error)?
-    .ok_or(MISSING)
-}
-
-fn set_slot(conn: &Connection, id: &str, slot: Option<u8>) -> Result<(), HostError> {
-    let affected = conn
-        .execute(
-            "UPDATE characters SET slot = ?2 WHERE id = ?1",
-            params![id, slot],
-        )
-        .map_err(internal_error)?;
-    if affected == 0 {
-        return Err(MISSING);
+fn roster_error(error: stage_roster::Error) -> HostError {
+    match error {
+        stage_roster::Error::CharacterMissing => MISSING,
+        stage_roster::Error::StageChanged => STAGE_CHANGED,
+        stage_roster::Error::StageFull => (
+            StatusCode::CONFLICT,
+            "The Stage is full. Select a Character to send Backstage.",
+        ),
+        stage_roster::Error::Database(error) => internal_error(error),
     }
-    Ok(())
 }
 
 fn internal_error(error: impl std::fmt::Display) -> HostError {

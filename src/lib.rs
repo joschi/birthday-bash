@@ -28,6 +28,7 @@ mod host;
 mod pose;
 mod preview;
 mod rig;
+mod stage_roster;
 
 pub use character::Character;
 pub use pose::{
