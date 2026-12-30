@@ -43,7 +43,26 @@ Run each new test by file before implementing its behavior. Confirm that the ser
 
 For Stage motion, use the [Show Modes test](../../web/tests/show-modes.spec.ts) as the example. Reuse a Drawing that the test server accepts, check the upload result, and measure the rendered motion. For a pose change, compare the rendered shape independently of vertical bounce.
 
-After the first change to Stage placement, run `npm --prefix web run test:stage-layout` from the repo root. It builds the app and uses two workers to run the layout, Show Modes, Four-Leg Rig, Winged Rig, and stick-figure tests. The stick-figure test runs when the trained pose model is available. Select the WebGL sample area from the Character's current position. Measure the rendered Character during travel, then check that the nameplate and spotlight follow it.
+After focused web tests pass, run `npm --prefix web run typecheck` and
+`npm --prefix web run lint` before the browser suite. The direct Playwright
+tests can pass even when TypeScript reports an error.
+
+Run `npm --prefix web run test:stage-layout` after a change to Stage placement
+or Spotlight selection. The command builds the app and runs Stage browser
+tests. The stick-figure test runs when the trained pose model is available.
+Allow Playwright to bind to `127.0.0.1` and launch Chromium. If the build
+succeeded and the sandbox blocked the tests, reuse the build with the required
+permissions:
+
+```sh
+npm --prefix web run --ignore-scripts test:e2e -- --workers=2 \
+  stage-layout.spec.ts show-modes.spec.ts four-leg-rig.spec.ts \
+  winged-rig.spec.ts stick-figure-dance.spec.ts
+```
+
+For Stage placement checks, select the WebGL sample area from the Character's
+current position. Measure the rendered Character during travel, then check
+that the nameplate and spotlight follow it.
 
 For the stick-figure regression, run `npm --prefix web run test:stick-figure` from the repo root. This command and the focused CI run for `stick-figure-dance.spec.ts` require a trained model. Set `BIRTHDAY_BASH_POSE_MODEL` to use a different model file. See [model preparation](../../scripts/pose/README.md).
 
