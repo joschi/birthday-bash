@@ -51,7 +51,6 @@ test('the automatic Spotlight advances in Stage roster order and wraps', () => {
 test('the Host selection takes priority while automatic turns continue', () => {
   const stage = setup();
   stage.roster(['A', 'B', 'C'], 'C');
-  stage.load('A');
   stage.load('B');
   expect(stage.select(0)).toBeNull();
 
@@ -59,10 +58,12 @@ test('the Host selection takes priority while automatic turns continue', () => {
   expect(stage.select(0)).toBeNull();
   stage.load('C');
   expect(stage.select(0)).toBe('C');
+  stage.load('A');
   expect(stage.select(1)).toBe('C');
 
   stage.roster(['A', 'B', 'C']);
-  expect(stage.select(1)).toBe('B');
+  expect(stage.select(1)).toBe('C');
+  expect(stage.select(2)).toBe('A');
 });
 
 test('a late replacement waits while the successor finishes the turn', () => {
@@ -112,7 +113,18 @@ test('a reconnect keeps the current Character and updates its position', () => {
   expect(stage.select(2)).toBe('C');
 });
 
-test('stopping, changing tracks or going back resets automatic selection', () => {
+test('a reconnect hands the Spotlight to the next Character after compaction', () => {
+  const stage = setup();
+  stage.roster(['A', 'B', 'C', 'D']);
+  for (const id of ['A', 'B', 'C', 'D']) stage.load(id);
+  expect(stage.select(1)).toBe('B');
+
+  stage.roster(['C', 'D'], null, true);
+  expect(stage.select(1)).toBe('C');
+  expect(stage.select(2)).toBe('D');
+});
+
+test('changing tracks resets automatic Spotlight selection', () => {
   const stage = setup();
   stage.roster(['A', 'B', 'C']);
   stage.load('B');
@@ -121,13 +133,29 @@ test('stopping, changing tracks or going back resets automatic selection', () =>
   stage.load('A');
   expect(stage.select(0)).toBe('B');
   expect(stage.select(0, performanceTracks.twinkle_slow)).toBe('A');
+});
+
+test('stopping playback resets the automatic selection and keeps the Host selection', () => {
+  const stage = setup();
+  stage.roster(['A', 'B', 'C'], 'C');
+  stage.load('B');
+  stage.load('C');
+  expect(stage.select(0)).toBe('C');
+
+  stage.load('A');
+  stage.roster(['A', 'B', 'C']);
+  expect(stage.select(0)).toBe('B');
 
   stage.roster(['A', 'B', 'C'], 'C');
   expect(stage.select(null)).toBe('C');
   stage.roster(['A', 'B', 'C']);
-  expect(stage.select(1)).toBe('B');
+  expect(stage.select(0)).toBe('A');
+});
 
-  stage.roster(['B', 'C', 'A']);
+test('returning to an earlier turn resets automatic Spotlight selection', () => {
+  const stage = setup();
+  stage.roster(['A', 'B', 'C']);
+  for (const id of ['A', 'B', 'C']) stage.load(id);
   expect(stage.select(1)).toBe('B');
-  expect(stage.select(0)).toBe('B');
+  expect(stage.select(0)).toBe('A');
 });

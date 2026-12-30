@@ -21,11 +21,30 @@ export function createSpotlightSelection() {
       characters: readonly Pick<Character, 'id' | 'slot'>[],
       hostId: string | null,
     ) {
-      roster = characters
+      const nextRoster = characters
         .flatMap(({ id, slot }) => (slot === null ? [] : [{ id, slot }]))
         .sort((a, b) => a.slot - b.slot);
+      if (selected) {
+        const { id, slot } = selected;
+        const current = nextRoster.find((entry) => entry.id === id);
+        if (current) {
+          selected = current;
+        } else {
+          // Keep the handoff after the Characters that were ahead of this turn.
+          const predecessors = new Set(
+            roster
+              .filter((entry) => entry.slot < slot)
+              .map((entry) => entry.id),
+          );
+          let handoffSlot = 0;
+          for (const entry of nextRoster) {
+            if (predecessors.has(entry.id)) handoffSlot = entry.slot + 1;
+          }
+          selected = { id, slot: handoffSlot };
+        }
+      }
+      roster = nextRoster;
       host = hostId;
-      selected = roster.find(({ id }) => id === selected?.id) ?? selected;
     },
 
     select(
