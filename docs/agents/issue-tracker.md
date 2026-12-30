@@ -74,6 +74,15 @@ When a change writes to SQLite and disk, give the initial state, action, and exp
 
 Run the examples through the HTTP and WebSocket tests that apply before the first implementation commit.
 
+For Stage roster changes, run these commands from the repo root:
+
+1. If `web/dist` is missing, run `make build-web` after you install the web
+   dependencies. Rust embeds the frontend from that directory.
+2. Run `cargo test --lib stage_roster::tests` for direct SQLite checks of
+   capacity, order, replacement, rollback, and spotlight cleanup.
+3. Run `cargo test --test server_skeleton` with permission to open local
+   sockets. This checks publication, retries, restart, and WebSocket updates.
+
 ## When a skill says "publish to the issue tracker"
 
 Create a new file under `.scratch/<feature-slug>/` (creating the directory if needed).
