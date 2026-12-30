@@ -315,7 +315,7 @@ fn register(
         .map_err(internal_error)?;
         (target.id, slot, target.edit_key)
     } else {
-        let slot = stage_roster::next_position(&tx).map_err(internal_error)?;
+        let slot = stage_roster::compact_and_find_next_position(&tx).map_err(internal_error)?;
         let edit_key = random_id();
         tx.execute(
             "INSERT INTO characters (id, name, rig_type, drawing_file, slot, edit_key)

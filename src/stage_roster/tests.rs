@@ -3,8 +3,8 @@ use std::path::Path;
 use rusqlite::{Connection, params};
 
 use super::{
-    BringResult, Error, bring_on_stage, clear_invalid_spotlight, clear_stage, next_position,
-    position, send_backstage, set_spotlight,
+    BringResult, Error, bring_on_stage, clear_invalid_spotlight, clear_stage,
+    compact_and_find_next_position, position, send_backstage, set_spotlight,
 };
 use crate::init_db;
 
@@ -29,16 +29,22 @@ fn publication_uses_the_next_position_until_stage_is_full() {
     add_character(&tx, "second", Some(2));
 
     for position in 2u8..10 {
-        assert_eq!(next_position(&tx).unwrap(), Some(position));
+        assert_eq!(compact_and_find_next_position(&tx).unwrap(), Some(position));
         add_character(&tx, &format!("character-{position}"), Some(position));
     }
-    assert_eq!(next_position(&tx).unwrap(), None);
+    assert_eq!(compact_and_find_next_position(&tx).unwrap(), None);
     add_character(&tx, "backstage", None);
     assert!(matches!(
         bring_on_stage(&tx, "backstage", None),
         Err(Error::StageFull)
     ));
     assert_eq!(position(&tx, "backstage").unwrap(), None);
+
+    send_backstage(&tx, "first").unwrap();
+    let result = bring_on_stage(&tx, "backstage", None).unwrap();
+    assert!(matches!(result, BringResult::BroughtOnStage));
+    assert_eq!(position(&tx, "second").unwrap(), Some(0));
+    assert_eq!(position(&tx, "backstage").unwrap(), Some(9));
 }
 
 #[test]

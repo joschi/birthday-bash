@@ -5,7 +5,7 @@ use rusqlite::{Connection, Transaction, params};
 
 const CAPACITY: u8 = 10;
 
-pub(super) fn next_position(tx: &Transaction<'_>) -> rusqlite::Result<Option<u8>> {
+pub(super) fn compact_and_find_next_position(tx: &Transaction<'_>) -> rusqlite::Result<Option<u8>> {
     let count = compact_positions(tx)?;
     Ok((count < CAPACITY).then_some(count))
 }
@@ -74,7 +74,7 @@ pub(super) fn bring_on_stage(
         set_position(tx, replace_id, None)?;
         target
     } else {
-        next_position(tx)?.ok_or(Error::StageFull)?
+        compact_and_find_next_position(tx)?.ok_or(Error::StageFull)?
     };
     set_position(tx, id, Some(target))?;
     Ok(BringResult::BroughtOnStage)
@@ -118,6 +118,7 @@ pub(super) fn clear_stage(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Clear an invalid spotlight before the Host transaction commits.
 pub(super) fn clear_invalid_spotlight(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute(
         "UPDATE room_state SET spotlight_character_id = NULL
