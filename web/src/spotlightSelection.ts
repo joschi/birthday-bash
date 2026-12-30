@@ -8,28 +8,48 @@ type CueFrame = {
 };
 
 type OnStage = Pick<Character, 'id'> & { slot: number };
+type TurnPosition =
+  | { kind: 'selected'; id: string; slot: number }
+  // An absent start slot keeps the search at the beginning of the roster.
+  | { kind: 'handoff'; formerId: string; startSlot?: number };
 
 export function createSpotlightSelection() {
   let roster: OnStage[] = [];
   let host: string | null = null;
   let previousTrack: CueFrame['track'] | undefined;
   let previousTurn: number | undefined;
-  let selected: OnStage | undefined;
+  let position: TurnPosition | undefined;
 
   return {
     setRoster(
       characters: readonly Pick<Character, 'id' | 'slot'>[],
       hostId: string | null,
+      mode: 'snapshot' | 'update',
     ) {
       const nextRoster = characters
         .flatMap(({ id, slot }) => (slot === null ? [] : [{ id, slot }]))
         .sort((a, b) => a.slot - b.slot);
-      if (selected) {
-        const { id, slot } = selected;
+      if (position) {
+        const { kind } = position;
+        const id = kind === 'selected' ? position.id : position.formerId;
+        const slot = kind === 'selected' ? position.slot : position.startSlot;
         const current = nextRoster.find((entry) => entry.id === id);
         if (current) {
-          selected = current;
-        } else {
+          position = { kind: 'selected', ...current };
+        } else if (slot !== undefined && mode === 'snapshot') {
+          const currentSlots = new Map(
+            nextRoster.map((entry) => [entry.id, entry.slot]),
+          );
+          const firstSlot = kind === 'selected' ? slot + 1 : slot;
+          const successor = roster.find(
+            (entry) => entry.slot >= firstSlot && currentSlots.has(entry.id),
+          );
+          position = {
+            kind: 'handoff',
+            formerId: id,
+            startSlot: successor && currentSlots.get(successor.id),
+          };
+        } else if (slot !== undefined) {
           const previousSlots = new Map(
             roster.map((entry) => [entry.id, entry.slot]),
           );
@@ -55,7 +75,7 @@ export function createSpotlightSelection() {
             missingPredecessors--;
             handoffSlot = entry.slot + 1;
           }
-          selected = { id, slot: handoffSlot };
+          position = { kind: 'handoff', formerId: id, startSlot: handoffSlot };
         }
       }
       roster = nextRoster;
@@ -68,7 +88,7 @@ export function createSpotlightSelection() {
     ) {
       const turn = frame?.cue?.turn;
       if (turn === undefined) {
-        selected = undefined;
+        position = undefined;
       } else {
         const elapsedTurns =
           previousTurn !== undefined &&
@@ -76,7 +96,10 @@ export function createSpotlightSelection() {
           frame?.track === previousTrack
             ? turn - previousTurn
             : undefined;
-        const placement = selected && travel.placement(selected.id);
+        const placement =
+          position?.kind === 'selected'
+            ? travel.placement(position.id)
+            : undefined;
         const stillOnStage = placement?.ready && !placement.departing;
 
         if (elapsedTurns !== 0 || !stillOnStage) {
@@ -85,16 +108,24 @@ export function createSpotlightSelection() {
             return entry?.ready && !entry.departing;
           });
           let index = turn;
-          if (elapsedTurns !== undefined && selected) {
-            const slot = selected.slot;
+          if (elapsedTurns !== undefined && position) {
+            const slot =
+              position.kind === 'selected'
+                ? position.slot
+                : (position.startSlot ?? 0);
             const successor = eligible.findIndex((entry) =>
               stillOnStage ? entry.slot > slot : entry.slot >= slot,
             );
             index = Math.max(0, successor) + Math.max(0, elapsedTurns - 1);
           }
-          selected = eligible.length
-            ? eligible[index % eligible.length]
-            : undefined;
+          if (eligible.length) {
+            position = {
+              kind: 'selected',
+              ...eligible[index % eligible.length],
+            };
+          } else if (elapsedTurns !== 0 || position?.kind !== 'handoff') {
+            position = undefined;
+          }
         }
       }
       previousTrack = frame?.track;
@@ -103,7 +134,7 @@ export function createSpotlightSelection() {
         const placement = travel.placement(host);
         return placement?.ready && !placement.departing ? host : null;
       }
-      return selected?.id ?? null;
+      return position?.kind === 'selected' ? position.id : null;
     },
   };
 }

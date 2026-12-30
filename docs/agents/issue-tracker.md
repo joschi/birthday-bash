@@ -38,13 +38,36 @@ need only the installed web dependencies.
 
 When a change affects Stage roster order or Spotlight selection, test the
 same roster changes as separate live updates and as one reconnect snapshot.
-Assert the recipient at the current cue and the next cue. A reconnect
-snapshot contains the current roster. It can omit the order of departures
-and replacements. If an earlier Character and the selected Character are
-missing and a known successor remains, start the search at the lower of two
-slot numbers. Use the departed Character's old slot and the known successor's
-current slot. The [Spotlight selection tests](../../web/tests/spotlight-selection.spec.ts)
-show both delivery paths for a replacement and a departure.
+Check which Character receives the Spotlight at the current cue and the next
+cue. See the [Spotlight selection tests](../../web/tests/spotlight-selection.spec.ts).
+
+**Spotlight after reconnect**
+
+Live updates give the Stage the order of roster changes. A ready replacement
+can take the current turn when it takes the selected Character's slot.
+
+A reconnect snapshot gives the Stage the current roster and can omit the order
+of changes. Keep the current automatic selection if the Character is still
+eligible and the cue is unchanged. If that Character has left and the snapshot
+cannot identify its replacement, find the first Character that followed it
+in the old roster and is still in the current roster. Start the search at that
+Character's current slot. Select the first eligible Character in current
+Stage roster order and wrap to the start as needed.
+If none of the Characters that followed the old selection remain, start at
+the beginning of the current roster. If no Character is eligible, keep the
+Spotlight hidden and keep the search position while the cue is unchanged.
+
+Use these expected results for direct tests:
+
+| Start and change | Expected Spotlight selection |
+| --- | --- |
+| B is selected in A, B, C. Live updates show D replace A, then B leaves. | C |
+| B is selected in A, B, C. Live updates show A leave, then ready D replaces B. | D |
+| B is selected in A, B, C. A reconnect snapshot shows D, C after either history. Both Rigs are ready. | C |
+| C is selected in A, B, C, D, E. A reconnect snapshot shows B, X, E. All three Rigs are ready. | E |
+| B is selected in A, B, C, E. A reconnect snapshot shows D, C, E. C is still loading and D and E are ready. | E |
+| B is selected in A, B. A reconnect snapshot shows A, D. Both Rigs are ready. | A |
+| B is selected in A, B, C. A reconnect snapshot shows D, C. Neither Rig is ready. | Hidden |
 
 Before the first local browser test, run `npm --prefix web run check:browsers` with permission to launch browsers. If a browser is missing, run `npm --prefix web run install:browsers`.
 

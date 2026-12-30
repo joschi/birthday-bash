@@ -159,13 +159,18 @@ export function createStageRenderer(
 
   return {
     setRoom(room, initial) {
+      const rosterMode = initial ? 'snapshot' : 'update';
       const characters = travel.setRoster(
         room.characters,
         performance.now(),
-        initial ? 'snapshot' : 'update',
+        rosterMode,
       );
       removeAbsentVisuals();
-      spotlightSelection.setRoster(characters, room.spotlight_character_id);
+      spotlightSelection.setRoster(
+        characters,
+        room.spotlight_character_id,
+        rosterMode,
+      );
       showNameplates = room.show_nameplates;
 
       if (characters.some(({ rig_type }) => rig_type === 'humanoid')) {
