@@ -103,6 +103,19 @@ test('a ready replacement can take over the vacated position', () => {
   expect(stage.select(1)).toBe('D');
 });
 
+test('a ready replacement keeps its turn when an earlier Character leaves before selection', () => {
+  const stage = setup();
+  stage.roster(['A', 'B', 'C', 'D']);
+  for (const id of ['A', 'B', 'C', 'D']) stage.load(id);
+  expect(stage.select(1)).toBe('B');
+
+  stage.roster(['A', 'E', 'C', 'D']);
+  stage.load('E');
+  stage.roster(['E', 'C', 'D']);
+  expect(stage.select(1)).toBe('E');
+  expect(stage.select(2)).toBe('C');
+});
+
 test('a new Character in a lower position does not change skipped turns', () => {
   const stage = setup();
   stage.roster(['A', 'B', 'C']);

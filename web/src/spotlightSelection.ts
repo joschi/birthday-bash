@@ -40,6 +40,11 @@ export function createSpotlightSelection() {
           for (const entry of nextRoster) {
             const previousSlot = previousSlots.get(entry.id);
             if (previousSlot === undefined) continue;
+            if (previousSlot === slot) {
+              // Keep the pending handoff at this Character's new slot.
+              handoffSlot = entry.slot;
+              break;
+            }
             if (previousSlot > slot) {
               // Use the next known Character to account for compaction.
               if (missingPredecessors > 0) {
@@ -47,10 +52,8 @@ export function createSpotlightSelection() {
               }
               break;
             }
-            if (previousSlot < slot) {
-              missingPredecessors--;
-              handoffSlot = entry.slot + 1;
-            }
+            missingPredecessors--;
+            handoffSlot = entry.slot + 1;
           }
           selected = { id, slot: handoffSlot };
         }
