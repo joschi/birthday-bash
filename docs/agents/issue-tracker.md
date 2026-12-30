@@ -38,42 +38,28 @@ need only the installed web dependencies.
 
 When a change affects Stage roster order or Spotlight selection, test the
 same roster changes as separate live updates and as one reconnect snapshot.
+Use the [Spotlight reconnect spec](../../.scratch/birthday-bash/spotlight-after-reconnect.md)
+for expected results. When a change affects a pending Spotlight selection,
+cover these cases in the
+[direct Spotlight tests](../../web/tests/spotlight-selection.spec.ts):
+
+- Apply the same snapshot twice before the next selection.
+- Apply a changed snapshot while the selection is still pending.
+- Sample the Spotlight with no ready Rigs. Load the Rigs and sample again
+  on the same cue.
+
 Check which Character receives the Spotlight at the current cue and the next
-cue. See the [Spotlight selection tests](../../web/tests/spotlight-selection.spec.ts).
-
-**Spotlight after reconnect**
-
-Live updates give the Stage the order of roster changes. A ready replacement
-can take the current turn when it takes the selected Character's slot.
-
-A reconnect snapshot gives the Stage the current roster and can omit the order
-of changes. Keep the current automatic selection if the Character is still
-eligible and the cue is unchanged. If that Character has left and the snapshot
-cannot identify its replacement, find the first Character that followed it
-in the old roster and is still in the current roster. Start the search at that
-Character's current slot. Select the first eligible Character in current
-Stage roster order and wrap to the start as needed.
-If none of the Characters that followed the old selection remain, start at
-the beginning of the current roster. If no Character is eligible, keep the
-Spotlight hidden and keep the search position while the cue is unchanged.
-
-Use these expected results for direct tests:
-
-| Start and change | Expected Spotlight selection |
-| --- | --- |
-| B is selected in A, B, C. Live updates show D replace A, then B leaves. | C |
-| B is selected in A, B, C. Live updates show A leave, then ready D replaces B. | D |
-| B is selected in A, B, C. A reconnect snapshot shows D, C after either history. Both Rigs are ready. | C |
-| C is selected in A, B, C, D, E. A reconnect snapshot shows B, X, E. All three Rigs are ready. | E |
-| B is selected in A, B, C, E. A reconnect snapshot shows D, C, E. C is still loading and D and E are ready. | E |
-| B is selected in A, B. A reconnect snapshot shows A, D. Both Rigs are ready. | A |
-| B is selected in A, B, C. A reconnect snapshot shows D, C. Neither Rig is ready. | Hidden |
+cue. Check that the Spotlight stays hidden while no Rig is ready.
 
 Before the first local browser test, run `npm --prefix web run check:browsers` with permission to launch browsers. If a browser is missing, run `npm --prefix web run install:browsers`.
 
 Finish local builds, including Linux builds under emulation, before running browser tests.
 
-Run each new test by file before implementing its behavior. Confirm that the server starts, the fixture loads, and the test fails at the assertion for the requested behavior.
+Run each new test by file before implementing its behavior. Confirm that it
+fails at the assertion for the requested behavior. For a browser test,
+confirm that the server starts and the fixture loads. Use the direct suite
+for each test-first cycle that can reproduce the behavior through the module
+interface.
 
 For Stage motion, use the [Show Modes test](../../web/tests/show-modes.spec.ts) as the example. Reuse a Drawing that the test server accepts, check the upload result, and measure the rendered motion. For a pose change, compare the rendered shape independently of vertical bounce.
 
@@ -81,9 +67,10 @@ After focused web tests pass, run `npm --prefix web run typecheck` and
 `npm --prefix web run lint` before the browser suite. The direct Playwright
 tests can pass even when TypeScript reports an error.
 
-Run `npm --prefix web run test:stage-layout` after a change to Stage placement
-or Spotlight selection. The command builds the app and runs Stage browser
-tests. The stick-figure test runs when the trained pose model is available.
+After the final Stage placement or Spotlight selection changes pass the direct
+tests, type check, and lint, run `npm --prefix web run test:stage-layout` for
+browser verification. The command builds the app and runs Stage browser tests.
+The stick-figure test runs when the trained pose model is available.
 Allow Playwright to bind to `127.0.0.1` and launch Chromium. If the build
 succeeded and the sandbox blocked the tests, reuse the build with the required
 permissions:
@@ -102,7 +89,10 @@ For the stick-figure regression, run `npm --prefix web run test:stick-figure` fr
 
 To record a comparison, add `-- --compare REVISION` and use the commit before the fix as `REVISION`. This mode requires FFmpeg with `libx264`. It builds the baseline and current checkout in separate Cargo target directories and starts both captures at beat zero. Find `before.mp4`, `after.mp4`, and `builds.json` in the output directory shown by the command. The manifest records the revisions and the executable and model checksums.
 
-For tests that change the Stage roster or playback, import the [Stage fixture](../../web/tests/fixtures/stage.mjs) to start each test with an empty roster and default playback. After the first such test passes on the integration branch, run the full Chromium suite.
+For browser tests that change the Stage roster or playback, import the
+[Stage fixture](../../web/tests/fixtures/stage.mjs) to start each test with an
+empty roster and default playback. Run the full Chromium suite for final
+verification on the integration branch.
 
 After an edit that refreshes a preview, wait for the preview update to succeed. Check that the form is ready before you submit it. See the [joint update test](../../web/tests/stage-smoke.spec.ts).
 
