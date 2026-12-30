@@ -30,15 +30,27 @@ export function createSpotlightSelection() {
         if (current) {
           selected = current;
         } else {
-          // Keep the handoff after the Characters that were ahead of this turn.
-          const predecessors = new Set(
-            roster
-              .filter((entry) => entry.slot < slot)
-              .map((entry) => entry.id),
+          const previousSlots = new Map(
+            roster.map((entry) => [entry.id, entry.slot]),
           );
+          let missingPredecessors = roster.filter(
+            (entry) => entry.slot < slot,
+          ).length;
           let handoffSlot = 0;
           for (const entry of nextRoster) {
-            if (predecessors.has(entry.id)) handoffSlot = entry.slot + 1;
+            const previousSlot = previousSlots.get(entry.id);
+            if (previousSlot === undefined) continue;
+            if (previousSlot > slot) {
+              // Use the next known Character to account for compaction.
+              if (missingPredecessors > 0) {
+                handoffSlot = Math.min(slot, entry.slot);
+              }
+              break;
+            }
+            if (previousSlot < slot) {
+              missingPredecessors--;
+              handoffSlot = entry.slot + 1;
+            }
           }
           selected = { id, slot: handoffSlot };
         }

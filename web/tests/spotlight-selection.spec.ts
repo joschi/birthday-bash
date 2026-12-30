@@ -124,6 +124,18 @@ test('a reconnect hands the Spotlight to the next Character after compaction', (
   expect(stage.select(2)).toBe('D');
 });
 
+test('a reconnect skips a replacement before the departed Character', () => {
+  const stage = setup();
+  stage.roster(['A', 'B', 'C']);
+  for (const id of ['A', 'B', 'C']) stage.load(id);
+  expect(stage.select(1)).toBe('B');
+
+  stage.roster(['D', 'C'], null, true);
+  stage.load('D');
+  expect(stage.select(1)).toBe('C');
+  expect(stage.select(2)).toBe('D');
+});
+
 test('changing tracks resets automatic Spotlight selection', () => {
   const stage = setup();
   stage.roster(['A', 'B', 'C']);
