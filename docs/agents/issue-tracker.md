@@ -36,6 +36,16 @@ Run `npm --prefix web run test:stage-travel` for direct tests of Stage travel,
 `npm --prefix web run test:rig-motion` for Rig motion. These tests
 need only the installed web dependencies.
 
+When a change affects Stage roster order or Spotlight selection, test the
+same roster changes as separate live updates and as one reconnect snapshot.
+Assert the recipient at the current cue and the next cue. A reconnect
+snapshot contains the current roster. It can omit the order of departures
+and replacements. If an earlier Character and the selected Character are
+missing and a known successor remains, start the search at the lower of two
+slot numbers. Use the departed Character's old slot and the known successor's
+current slot. The [Spotlight selection tests](../../web/tests/spotlight-selection.spec.ts)
+show both delivery paths for a replacement and a departure.
+
 Before the first local browser test, run `npm --prefix web run check:browsers` with permission to launch browsers. If a browser is missing, run `npm --prefix web run install:browsers`.
 
 Finish local builds, including Linux builds under emulation, before running browser tests.

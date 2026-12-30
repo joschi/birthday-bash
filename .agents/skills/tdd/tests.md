@@ -22,6 +22,18 @@ Characteristics:
 - Describes WHAT, not HOW
 - One logical assertion per test
 
+### Timing
+
+When an action takes effect while its result is hidden, change an input after
+the action and before the result becomes visible. Choose an input that would
+give a different result if the action occurred late.
+
+For example, the Host choice hides the automatic Spotlight. Start with B
+selected automatically and D next because C's Rig is still loading. Advance
+the automatic turn, then load C's Rig and clear the Host choice on the same
+turn. Expect D to keep the turn. If automatic selection waited until the
+Host cleared the choice, it could select C.
+
 ## Bad Tests
 
 **Implementation-detail tests**: Coupled to internal structure.

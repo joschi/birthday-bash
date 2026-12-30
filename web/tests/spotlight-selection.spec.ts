@@ -66,6 +66,18 @@ test('the Host selection takes priority while automatic turns continue', () => {
   expect(stage.select(2)).toBe('A');
 });
 
+test('a late Rig load does not interrupt an automatic turn under a Host override', () => {
+  const stage = setup();
+  stage.roster(['A', 'B', 'C', 'D'], 'A');
+  for (const id of ['A', 'B', 'D']) stage.load(id);
+  expect(stage.select(1)).toBe('A');
+  expect(stage.select(2)).toBe('A');
+
+  stage.load('C');
+  stage.roster(['A', 'B', 'C', 'D']);
+  expect(stage.select(2)).toBe('D');
+});
+
 test('a late replacement waits while the successor finishes the turn', () => {
   const stage = setup();
   stage.roster(['A', 'B', 'C']);
@@ -124,17 +136,26 @@ test('a reconnect hands the Spotlight to the next Character after compaction', (
   expect(stage.select(2)).toBe('D');
 });
 
-test('a reconnect skips a replacement before the departed Character', () => {
-  const stage = setup();
-  stage.roster(['A', 'B', 'C']);
-  for (const id of ['A', 'B', 'C']) stage.load(id);
-  expect(stage.select(1)).toBe('B');
+for (const snapshot of [false, true]) {
+  const delivery = snapshot ? 'a reconnect snapshot' : 'separate live updates';
+  test(`the Spotlight skips an earlier replacement after ${delivery}`, () => {
+    const stage = setup();
+    stage.roster(['A', 'B', 'C']);
+    for (const id of ['A', 'B', 'C']) stage.load(id);
+    expect(stage.select(1)).toBe('B');
 
-  stage.roster(['D', 'C'], null, true);
-  stage.load('D');
-  expect(stage.select(1)).toBe('C');
-  expect(stage.select(2)).toBe('D');
-});
+    if (!snapshot) {
+      stage.roster(['D', 'B', 'C']);
+      stage.load('D');
+      expect(stage.select(1)).toBe('B');
+    }
+
+    stage.roster(['D', 'C'], null, snapshot);
+    if (snapshot) stage.load('D');
+    expect(stage.select(1)).toBe('C');
+    expect(stage.select(2)).toBe('D');
+  });
+}
 
 test('changing tracks resets automatic Spotlight selection', () => {
   const stage = setup();
