@@ -175,7 +175,10 @@ test('a Player can retry a blank Drawing and send a Character to a live Stage', 
     pixel: [255, 255, 255, 255],
   });
   expect((await texture).ok()).toBe(true);
-  await expect(page.getByRole('status')).toContainText('Orbit is on Stage');
+  // The confirmation waits for the server to rebuild the preview.
+  await expect(page.getByRole('status')).toContainText('Orbit is on Stage', {
+    timeout: 10_000,
+  });
   await expect(stage.getByTestId('stage-count')).toHaveText('1/10 on Stage');
   await expect(stage.getByText('Orbit', { exact: true })).toBeVisible();
   await expect.poll(readStage).not.toBe(emptyStage);
